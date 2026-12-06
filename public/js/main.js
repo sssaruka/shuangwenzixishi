@@ -163,8 +163,8 @@ async function prepareHotlist() {
 
 function handleSkipRest() {
   game.skipBonus = true;
-  // 前 3 幕心态保底 1（同检定规则），防止测试期连续跳休息开局暴毙
-  game.attrs['心态'] = game.beat <= 3
+  // 前 5 幕心态保底 1（同检定规则），防止开局暴毙
+  game.attrs['心态'] = game.beat <= 5
     ? Math.max(1, (game.attrs['心态'] || 0) - 1)
     : (game.attrs['心态'] || 0) - 1;
   game.phase = 'focus';
@@ -213,8 +213,8 @@ function handleChoice(opt, scene, isCustom = false) {
   for (const [k, v] of Object.entries(opt.attr_delta || {})) {
     const delta = success ? v : Math.sign(v) * Math.ceil(Math.abs(v) / 2);
     let next = (game.attrs[k] || 0) + delta;
-    // 前 3 幕心态保底 1：开局随手选不至于秒进 emo 结局（后期危机幕仍可触发）
-    if (k === '心态' && game.beat <= 3) next = Math.max(1, next);
+    // 前 5 幕心态保底 1：开局不至于秒进 emo（危机幕威胁保留）
+    if (k === '心态' && game.beat <= 5) next = Math.max(1, next);
     game.attrs[k] = next;
   }
   if (isCustom && success && game.talent && game.talent.id === 'muse') {

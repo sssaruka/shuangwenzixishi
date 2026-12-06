@@ -16,7 +16,7 @@ export function newGame({ name, gender, backgroundId } = {}) {
     gender: gender || '其他',
     background: bg.name,
     backgroundId: bg.id,
-    attrs: { '智力': 0, '心态': 0, '人脉': 0, ...bg.bonus },
+    attrs: { '智力': 0, '心态': 2, '人脉': 0, ...bg.bonus },  // 基础心态 2：检定惩罚打不穿开局（策划案数值修订）
     unspent: 5,
     resources: { inspiration: 0, crystal: 0 },
     combo: 0,
