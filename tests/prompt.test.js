@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildDirectorMessages, buildNovelistMessages, buildEditorMessages,
-  sceneFromChunk, normalizeScene, SceneParseError, BEATS, MOCK_SCENE_TEXT,
+  sceneFromChunk, normalizeScene, defragmentParas, SceneParseError, BEATS, MOCK_SCENE_TEXT,
 } from '../server/prompt.js';
 
 test('buildDirectorMessages 注入档案/学习记录/人物关系/摘要链', () => {
@@ -96,3 +96,16 @@ test('MOCK_SCENE_TEXT 自身可通过解析（mock 与真接口同构）', () =>
 });
 
 test('BEATS 共 10 拍', () => assert.equal(BEATS.length, 10));
+
+test('defragmentParas：短段并入相邻段，段数压到上限内', () => {
+  const sample = '97字'.padEnd(97, '甲') + '\n' + '45字'.padEnd(45, '乙') + '\n' + '102字'.padEnd(102, '丙');
+  const frag = ['第一段短。', '第二段也短。', '三。', '四。'].join('\n');
+  const out = defragmentParas(frag);
+  const paras = out.split('\n');
+  assert.equal(paras.length, 1); // 全短 → 合成一段
+  assert.ok(out.includes('第一段短。'));
+
+  const many = Array.from({ length: 20 }, (_, i) => '段'.repeat(80) + i).join('\n');
+  assert.equal(defragmentParas(many).split('\n').length, 14); // 20 段 → 压到 14
+  assert.ok(defragmentParas(sample).includes('甲')); // 长段保留原文字
+});

@@ -183,7 +183,7 @@ export async function runStoryPipeline({ ctx, config, emitText, words = [], onSt
 }
 
 async function writeScene(call, ctx, framework, issues, emitText, words) {
-  const upstream = await call(buildNovelistMessages(ctx, framework, issues), { stream: true, maxTokens: 4000 });
+  const upstream = await call(buildNovelistMessages(ctx, framework, issues), { stream: true, maxTokens: 6000 });
   // 敏感词前置闸门：滑窗检测，命中即断流，词本身不再上屏（终检兜底保留）
   const gate = makeSensitiveGate(emitText, words);
   const acc = makeUpstreamAccumulator();

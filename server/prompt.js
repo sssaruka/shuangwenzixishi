@@ -139,8 +139,9 @@ VI. Quality Control Checklist and Self-Review
 - 涉及具体知识点、公式和解题过程时，必须保证正确性。
 
 文本约束：
-- 每章正文控制在 350～600 个汉字，段落间用 \\n 分隔。
-- 分段适合手机和网页阅读；段落长短按文风规范 II 有机交替（不要求每段只有一两句话，也不堆砌密不透风的大段）。
+- 每章正文控制在 1000～1300 个汉字，段落间用 \\n 分隔。
+- 分段执行口径（最终口径，效力优先于文风规范 II.2 的"能断则断"）：叙述段每段写满 100～200 字（3～6 句），把同一场景内的人物动作、对话引导、感官细节与反应写成连贯整段；对白本身可单独成行，但对白前后的动作与神态描写并入相邻叙述段；低于 10 字的简短对白并入相邻段落，连续独立对白行不超过 2 行；全文含对白行不超过 14 段，其中纯叙述段不超过 8 段。严禁一两句一段的碎片化排版。
+- 适合手机和网页阅读；长短段按文风规范 II.3 有机交替。
 - 保持自然语言表达，避免模板化叙事。
 - 不输出创作过程、剧情分析或写作说明。
 - 不在正文末尾进行说教或总结人生道理。
@@ -156,7 +157,7 @@ VI. Quality Control Checklist and Self-Review
 - 禁止重复使用近期章节已经出现的核心冲突和反转方式。
 
 输出格式（严格遵守，不要围栏、不要解释、不要更改字段名）：
-{"title":"章节标题，12字以内","text":"本章正文350~600字，第一人称，段落间用\\n分隔","recap":"本章梗概≤40字","options":[{"label":"动词开头的具体行动","cost":{"inspiration":0},"attr_delta":{"智力":1},"success_rate":0.85,"impact":"≤15字，此选择如何改变下一章"},{"label":"...","cost":{"inspiration":0},"attr_delta":{},"success_rate":0.9,"impact":"..."}],"upvote_arc":"3 → 128","kanshan_comment":"刘看山吐槽≤15字"}
+{"title":"章节标题，12字以内","text":"本章正文1000~1300字，第一人称，段落间用\\n分隔","recap":"本章梗概≤40字","options":[{"label":"动词开头的具体行动","cost":{"inspiration":0},"attr_delta":{"智力":1},"success_rate":0.85,"impact":"≤15字，此选择如何改变下一章"},{"label":"...","cost":{"inspiration":0},"attr_delta":{},"success_rate":0.9,"impact":"..."}],"upvote_arc":"3 → 128","kanshan_comment":"刘看山吐槽≤15字"}
 
 选项硬规则：
 - 恰好 2～3 个实质差异选项（如激进/稳健/取巧），每个都会真实改变下一章走向
@@ -186,6 +187,8 @@ export const EDITOR_SYSTEM = `你是一名资深校园网络小说责任编辑�
 - 与近期章节核心事件高度重复。
 - 玩家选项没有实际差异。
 - 存在不适合未成年用户的内容。
+- 正文总字数不在 1000～1300 字范围内。
+- 段落碎片化：全文（含对白行）超过 14 段，或存在低于 60 字的纯叙述段。
 
 审核通过条件：总分不低于 85 分，且每个评分维度不低于该维度满分的 70%，且不存在强制审核不通过事项。
 对于不合格内容，必须指出具体原文、存在的问题及明确的修改方向，禁止仅给出"增强爽感""优化文笔"等模糊建议。
@@ -253,7 +256,8 @@ export function buildNovelistMessages(ctx = {}, framework = {}, issues = null) {
           ? `\n【责任编辑审稿意见——上一稿被毙，逐条修改】\n${issues.map((it, i) =>
               `${i + 1}. 原文「${it.quote}」问题：${it.problem} → 修改方向：${it.direction}`).join('\n')}\n`
           : '') +
-        `请严格按规划与系统要求输出本章 JSON。`,
+        `请严格按规划与系统要求输出本章 JSON。\n` +
+        `【分段硬性提醒（最高优先级）】叙述段每段 100～200 字；对白可单独成行但前后动作神态并入叙述段；全文含对白行不超过 14 段。禁止一两句一段。`,
     },
   ];
 }
@@ -291,9 +295,32 @@ export function sceneFromChunk(fullText) {
   return normalizeScene(scene);
 }
 
+// 分段去碎片化（与文本约束同口径，服务端兜底）：短段并入相邻段，全文压到 ≤ maxParas 段。
+// 模型在文风规范"能断则断"的驱使下倾向一两句一段，靠 prompt 纠不干净，这里做确定性整理。
+export function defragmentParas(text, { maxParas = 14, minLen = 60 } = {}) {
+  const parts = String(text).split('\n').map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (const p of parts) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && (prev.length < minLen || p.length < minLen)) out[out.length - 1] = prev + p;
+    else out.push(p);
+  }
+  while (out.length > maxParas) { // 仍超段数上限：反复合并最短的相邻对
+    let best = 0, bestLen = Infinity;
+    for (let i = 0; i < out.length - 1; i++) {
+      const L = out[i].length + out[i + 1].length;
+      if (L < bestLen) { bestLen = L; best = i; }
+    }
+    out[best] = out[best] + out[best + 1];
+    out.splice(best + 1, 1);
+  }
+  return out.join('\n');
+}
+
 // 规范化：补默认字段 + 收紧成本（防模型超标），客户端 data.js 同构
 export function normalizeScene(scene) {
   scene.title = String(scene.title || '').slice(0, 50);
+  scene.text = defragmentParas(scene.text);
   scene.options = scene.options.map(o => ({
     label: String(o.label || '继续'),
     cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
