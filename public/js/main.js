@@ -56,6 +56,8 @@ function storyCtx() {
     beat: game.beat,
     history: game.history,
     hotlist: game.hotlist || undefined,
+    // 真实学习记录：导演用它约束"成长幅度与投入相称"
+    record: { pomos: game.pomos, combo: game.combo, inspiration: game.resources.inspiration },
   };
 }
 

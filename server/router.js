@@ -2,9 +2,9 @@
 // 返回 {status, headers, body}（字符串）；SSE 路由返回特殊标记 {sse: true, ...} 由各端自行流式化
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
-import { hitsSensitive, SENSITIVE_WORDS } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, makeSensitiveGate, makeRateLimiter, authHeaders, ZHIHU_BASE } from '../worker/share.js';
+import { sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
+import { SENSITIVE_WORDS } from '../public/js/data.js';
+import { makeRateLimiter, runStoryPipeline, authHeaders, ZHIHU_BASE } from '../worker/share.js';
 
 // 本地 Node 从仓库根运行；CloudBase 云函数从函数根运行（public/ 打包在函数根）
 const PUBLIC = path.join(process.cwd(), 'public');
@@ -48,9 +48,10 @@ function serveStatic(pathname) {
   }
 }
 
-// 剧情生成核心：emit(t) 推增量文本；返回最终 {scene} 或抛错
-// 各端负责把 emit 的内容按自己的能力（SSE / 缓冲）送达客户端
-export async function generateStory(ctx, emit, { secret, mock, model }) {
+// 剧情生成核心（v3：DeepSeek 三段式「导演→作家→编辑」）
+// emit(t) 推增量正文；onEvent(o) 推阶段事件（{stage:'director|writer|editor|revise'} / {reset:1}）
+// 返回最终 scene 或抛 coded 错误（NO_SECRET/UPSTREAM/QUOTA/SENSITIVE/PARSE/EDITOR）
+export async function generateStory(ctx, emit, { config, mock, words = SENSITIVE_WORDS, onEvent = () => {} }) {
   if (mock) {
     const scene = sceneFromChunk(MOCK_SCENE_TEXT);
     for (let i = 0; i < scene.text.length; i += 24) {
@@ -59,40 +60,12 @@ export async function generateStory(ctx, emit, { secret, mock, model }) {
     }
     return scene;
   }
-  if (!secret) throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
-
-  const upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
-    method: 'POST',
-    headers: authHeaders(secret, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ model: model || 'zhida-agent', messages: buildMessages(ctx), stream: true }),
-  }).catch(() => null);
-  if (!upstream || !upstream.body) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
-  if (upstream.status === 429) throw Object.assign(new Error('QUOTA'), { code: 'QUOTA' }); // 直答额度耗尽，区别于一般上游故障
-  if (!upstream.ok) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
-
-  // 敏感词前置闸门：滑窗检测，命中即断流，词本身不再上屏（下方终检兜底保留）
-  const gate = makeSensitiveGate(emit, SENSITIVE_WORDS);
-  const acc = makeUpstreamAccumulator();
-  const fwd = makeTextForwarder(t => gate.push(t));
-  const reader = upstream.body.getReader();
-  const dec = new TextDecoder();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const delta = acc.push(dec.decode(value, { stream: true }));
-    if (delta) {
-      fwd(delta);
-      if (gate.hit) {
-        try { await reader.cancel(); } catch { /* 上游已结束 */ }
-        throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
-      }
-    }
-  }
-  gate.flush();
-  if (gate.hit) throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
-  const scene = sceneFromChunk(acc.full || '');
-  if (hitsSensitive(scene.text)) throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
-  return scene;
+  if (!config?.apiKey) throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
+  return runStoryPipeline({
+    ctx, config, emitText: emit, words,
+    onStage: s => onEvent({ stage: s }),
+    onReset: () => onEvent({ reset: 1 }),
+  });
 }
 
 // 热榜模块级缓存 1 小时（额度 100 次/天；与 worker/index.js 同策略）。

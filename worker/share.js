@@ -1,4 +1,6 @@
 // 纯逻辑共享层：Node 服务端与 Cloudflare Worker 共用（无运行时依赖）
+import { buildDirectorMessages, buildNovelistMessages, buildEditorMessages, sceneFromChunk } from '../server/prompt.js';
+
 // 上游 SSE 解析：从 OpenAI 风格帧里累积 content 全文
 export function makeUpstreamAccumulator() {
   let buf = '';
@@ -118,3 +120,91 @@ export function makeRateLimiter({ windowMs = 60_000, max = 10, now = Date.now } 
 }
 
 export const ZHIHU_BASE = 'https://developer.zhihu.com';
+
+// ---------- DeepSeek 三段式剧情管线（剧情导演 → 网文作家 → 责任编辑）----------
+// 密钥只从 env 读（DEEPSEEK_API_KEY），绝不写进代码库；热榜仍走知乎 Secret。
+export function deepseekConfig(env = {}) {
+  return {
+    baseUrl: env.DEEPSEEK_BASE || 'https://api.deepseek.com',
+    apiKey: env.DEEPSEEK_API_KEY || '',
+    model: env.DEEPSEEK_MODEL || 'deepseek-flash', // DeepSeek-V4.1-Flash 的 API model id
+  };
+}
+
+// 宽松 JSON 提取：剥围栏/前后杂质（导演规划与编辑裁决用）
+export function parseLooseJson(text) {
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('bad json');
+  return JSON.parse(m[0]);
+}
+
+const coded = code => Object.assign(new Error(code), { code });
+
+// 管线流程：① 导演出规划（不上屏）→ ② 作家按规划流式写正文（敏感词闸门）
+// → ③ 编辑评分；不过关带意见返工一次（返工前通知客户端清屏重写）。
+// 两轮仍未达线但无强制问题时放行最后一稿，避免阻塞游戏；强制问题 → 抛 EDITOR 走兜底。
+export async function runStoryPipeline({ ctx, config, emitText, words = [], onStage = () => {}, onReset = () => {}, fetchImpl = fetch }) {
+  const call = async (messages, { stream = false, maxTokens = 3000 } = {}) => {
+    const r = await fetchImpl(`${config.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: config.model, messages, stream, max_tokens: maxTokens }),
+    }).catch(() => null);
+    if (!r || !r.body) throw coded('UPSTREAM');
+    if (r.status === 429) throw coded('QUOTA'); // DeepSeek 限流/欠费
+    if (!r.ok) throw Object.assign(new Error(`UPSTREAM HTTP ${r.status}`), { code: 'UPSTREAM' });
+    return r;
+  };
+
+  onStage('director');
+  const dResp = await call(buildDirectorMessages(ctx), { maxTokens: 2000 });
+  const framework = parseLooseJson(await dResp.text());
+
+  let lastScene = null;
+  let issues = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    onStage(attempt === 1 ? 'writer' : 'revise');
+    if (attempt > 1) onReset(); // 上一稿已上屏，返工前让阅读器清空
+    const scene = await writeScene(call, ctx, framework, issues, emitText, words);
+    lastScene = scene;
+    onStage('editor');
+    const eResp = await call(buildEditorMessages(ctx, scene), { maxTokens: 1500 });
+    let verdict;
+    try {
+      verdict = parseLooseJson(await eResp.text());
+    } catch {
+      return scene; // 裁决不可解析 → 放行，不阻塞游戏
+    }
+    if (verdict.pass) return scene;
+    issues = (verdict.issues || []).slice(0, 5);
+    if (attempt === 2 && (verdict.forced_fail || []).length) throw coded('EDITOR');
+  }
+  return lastScene;
+}
+
+async function writeScene(call, ctx, framework, issues, emitText, words) {
+  const upstream = await call(buildNovelistMessages(ctx, framework, issues), { stream: true, maxTokens: 4000 });
+  // 敏感词前置闸门：滑窗检测，命中即断流，词本身不再上屏（终检兜底保留）
+  const gate = makeSensitiveGate(emitText, words);
+  const acc = makeUpstreamAccumulator();
+  const fwd = makeTextForwarder(t => gate.push(t));
+  const reader = upstream.body.getReader();
+  const dec = new TextDecoder();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const delta = acc.push(dec.decode(value, { stream: true }));
+    if (delta) {
+      fwd(delta);
+      if (gate.hit) {
+        try { await reader.cancel(); } catch { /* 上游已结束 */ }
+        throw coded('SENSITIVE');
+      }
+    }
+  }
+  gate.flush();
+  if (gate.hit) throw coded('SENSITIVE');
+  const scene = sceneFromChunk(acc.full || '');
+  if (words.some(w => scene.text.includes(w))) throw coded('SENSITIVE');
+  return scene;
+}

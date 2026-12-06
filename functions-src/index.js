@@ -1,6 +1,7 @@
 // CloudBase 云函数入口（源码，构建时 esbuild 打包为 CJS 单文件进 functions/app/）
 // URL 化不支持流式响应：缓冲全部增量帧后一次性返回，前端匀速放出（打字机观感不变）
 import { route, generateStory } from '../server/router.js';
+import { deepseekConfig } from '../worker/share.js';
 
 // 云函数网关会在路径前加函数名前缀（如 /web/api/story）。应用自身的根路径固定为
 // api/assets/css/js；首段不属于这些根时视为网关前缀剥掉。带点的文件名
@@ -28,9 +29,9 @@ export const main = async (event /* , context */) => {
     const frames = [];
     try {
       const scene = await generateStory(r.ctx, t => frames.push({ t }), {
-        secret: env.ZHIHU_ACCESS_SECRET,
+        config: deepseekConfig(env),
         mock: env.ZHIHU_MOCK === '1',
-        model: env.ZHIHU_MODEL,
+        onEvent: o => frames.push(o), // {stage}/{reset} 阶段事件
       });
       frames.push({ scene });
     } catch (e) {

@@ -1,8 +1,8 @@
 // Cloudflare Worker 入口：静态资源（Assets）+ /api/story(SSE) + /api/hotlist
-// 密钥存 Worker Secret（wrangler secret put ZHIHU_ACCESS_SECRET），绝不进代码库
-import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from '../server/prompt.js';
-import { hitsSensitive, SENSITIVE_WORDS } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, makeSensitiveGate, makeRateLimiter, authHeaders, ZHIHU_BASE } from './share.js';
+// 剧情生成走 DeepSeek（Secret：wrangler secret put DEEPSEEK_API_KEY）；热榜走知乎 Secret
+import { sceneFromChunk, MOCK_SCENE_TEXT } from '../server/prompt.js';
+import { SENSITIVE_WORDS } from '../public/js/data.js';
+import { runStoryPipeline, deepseekConfig, makeRateLimiter, authHeaders, ZHIHU_BASE } from './share.js';
 
 const enc = new TextEncoder();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -37,57 +37,19 @@ async function story(request, env) {
       try {
         if (env.ZHIHU_MOCK === '1') {
           await mockStory(push);
-        } else if (!env.ZHIHU_ACCESS_SECRET) {
+        } else if (!env.DEEPSEEK_API_KEY) {
           push({ error: 'NO_SECRET' });
         } else {
-          const upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
-            method: 'POST',
-            headers: authHeaders(env.ZHIHU_ACCESS_SECRET, { 'Content-Type': 'application/json' }),
-            body: JSON.stringify({
-              model: env.ZHIHU_MODEL || 'zhida-agent',
-              messages: buildMessages(ctx),
-              stream: true,
-            }),
-          }).catch(() => null);
-          if (!upstream || !upstream.body) {
-            push({ error: 'UPSTREAM' });
-          } else if (upstream.status === 429) {
-            push({ error: 'QUOTA' }); // 直答额度耗尽
-          } else if (!upstream.ok) {
-            push({ error: 'UPSTREAM' });
-          } else {
-            // 敏感词前置闸门：命中即断流，词本身不再上屏（终检兜底保留）
-            const gate = makeSensitiveGate(t => push({ t }), SENSITIVE_WORDS);
-            const acc = makeUpstreamAccumulator();
-            const fwd = makeTextForwarder(t => gate.push(t));
-            const reader = upstream.body.getReader();
-            const dec = new TextDecoder();
-            let aborted = false;
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              const delta = acc.push(dec.decode(value, { stream: true }));
-              if (delta) {
-                fwd(delta);
-                if (gate.hit) {
-                  try { await reader.cancel(); } catch { /* 上游已结束 */ }
-                  push({ error: 'SENSITIVE' });
-                  aborted = true;
-                  break;
-                }
-              }
-            }
-            if (!aborted) {
-              gate.flush();
-              try {
-                const scene = sceneFromChunk(acc.full || '');
-                if (gate.hit || hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
-                else push({ scene });
-              } catch {
-                push({ error: 'PARSE' });
-              }
-            }
-          }
+          // DeepSeek 三段式管线（导演→作家流式→编辑，不过关返工一次）
+          const scene = await runStoryPipeline({
+            ctx,
+            config: deepseekConfig(env),
+            emitText: t => push({ t }),
+            words: SENSITIVE_WORDS,
+            onStage: s => push({ stage: s }),
+            onReset: () => push({ reset: 1 }),
+          });
+          push({ scene });
         }
       } catch {
         try { push({ error: 'STREAM' }); } catch { /* controller 已关 */ }

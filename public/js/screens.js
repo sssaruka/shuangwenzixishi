@@ -216,12 +216,20 @@ function showSettle(root, reason, result, onNext) {
 }
 
 // ---------- 休息屏（爽文阅读器） ----------
+// 生成阶段提示（三段式管线：导演→作家→编辑，可能返工）
+const STAGE_TEXT = {
+  director: '剧情导演正在设计下一章',
+  writer: '网文作家正在奋笔疾书',
+  editor: '责任编辑正在审稿',
+  revise: '按审稿意见返工重写',
+};
+
 export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice, onSkipRest }) {
   const title = BEAT_TITLES[(game.beat - 1) % BEAT_TITLES.length];
   root.append(els(`
     <div class="card q-card">
       ${hotlist ? '<span class="badge-hot">🔥 真实热榜联动</span>' : ''}
-      <h2>${title}</h2>
+      <h2 id="b-title">${title}</h2>
       ${hotlist ? `<div class="muted">联动话题：${esc(hotlist.title)}</div>` : ''}
     </div>
     <div class="card a-card">
@@ -230,7 +238,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
         <div class="upvote">▲ <b id="b-up">3</b> 赞同</div></div>
       <div class="a-body" id="b-text"></div>
       <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
-      <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.png" alt="">刘看山正在奋笔疾书<i>…</i></div>
+      <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.png" alt=""><span id="b-stage">刘看山正在奋笔疾书</span><i>…</i></div>
       <div class="pill" id="b-kanshan" hidden></div>
       <div class="opts" id="b-opts"></div>
     </div>
@@ -242,6 +250,8 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
 
   const textEl = root.querySelector('#b-text');
   const loader = root.querySelector('#b-loader');
+  const stageEl = root.querySelector('#b-stage');
+  const titleEl = root.querySelector('#b-title');
   const optsEl = root.querySelector('#b-opts');
   const upEl = root.querySelector('#b-up');
   const ksPill = root.querySelector('#b-kanshan');
@@ -292,9 +302,14 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
   const pace = t => { queue.push(t); if (!draining) drain(); };
   const drained = () => new Promise(r => (function chk() { (!draining && !queue.length) ? r() : setTimeout(chk, 60); })());
 
-  loadScene({ onDelta: pace }).then(async ({ scene, fallback }) => {
+  loadScene({
+    onDelta: pace,
+    onStage: s => { stageEl.textContent = STAGE_TEXT[s] || '刘看山正在奋笔疾书'; },
+    onReset: () => { textEl.textContent = ''; }, // 编辑毙稿返工：清空上一稿重新上屏
+  }).then(async ({ scene, fallback }) => {
     await drained(); // 等打字机放完再上选项与赞同动画
     loader.hidden = true;
+    if (scene.title) titleEl.textContent = scene.title; // 模型给了章节标题则替换默认节拍标题
     if (fallback) {
       // 兜底整幕替换（含流式期间已上屏的内容，防敏感词残留）
       textEl.textContent = scene.text;
@@ -330,6 +345,24 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       c.addEventListener('click', () => onChoice(opt, scene));
       optsEl.append(c);
     });
+
+    // 自定义行动（作家规范中的兜底选项）：玩家自由输入，剧情按背景合理变通
+    const custom = el(`<div class="opt-card">
+      <div class="opt-label">✍️ 自定义行动</div>
+      <div class="muted">写下你想做的任何事——剧情会认真对待你的选择</div>
+      <div class="row" style="gap:8px;margin-top:10px">
+        <input type="text" maxlength="40" placeholder="例如：把解法讲给林小满听" style="flex:1;padding:8px 10px;border:1px solid var(--line,#ccd6e4);border-radius:8px">
+        <button class="btn btn-small" style="white-space:nowrap">提交 ▸</button>
+      </div></div>`);
+    const input = custom.querySelector('input');
+    const submitCustom = () => {
+      const v = input.value.trim();
+      if (!v) return toast('先写下你想做的事');
+      onChoice({ label: v, cost: { inspiration: 0, crystal: 0 }, attr_delta: {}, success_rate: 0.8, impact: '' }, scene);
+    };
+    custom.querySelector('button').addEventListener('click', submitCustom);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') submitCustom(); });
+    optsEl.append(custom);
   });
 
   function fmtNum(n) {

@@ -92,6 +92,7 @@ export function parseScene(fullText) {
   if (!scene || typeof scene !== 'object' || !scene.text || !Array.isArray(scene.options) || scene.options.length < 2) {
     throw new Error('bad shape');
   }
+  scene.title = String(scene.title || '').slice(0, 50);
   scene.options = scene.options.map(o => ({
     label: String(o.label || '继续'),
     cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
