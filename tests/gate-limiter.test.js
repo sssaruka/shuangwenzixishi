@@ -34,7 +34,8 @@ test('命中前已放出的安全前缀保留，但绝不包含词', () => {
 
 test('词跨帧拆分（for/bidden）仍能检出', () => {
   const { out, gate } = feed(['前缀安全。for', 'bidden来了']);
-  assert.equal(out, '前缀');
+  // 帧长 8 = maxLen-1 暂留窗 → 首帧无安全前缀可放；次帧拼出完整词命中
+  assert.equal(out, '');
   assert.equal(gate.hit, true);
 });
 
@@ -47,7 +48,7 @@ test('跨放出边界的词不泄漏（回归：只查安全前缀会漏词首�
 });
 
 test('单字词命中：当帧立即停止，不上屏', () => {
-  const { out, gate } = feed(['他拿着水枪']);
+  const { out, gate } = feed(['他拿着水枪'], ['枪']);
   assert.equal(out, '');
   assert.equal(gate.hit, true);
 });
