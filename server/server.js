@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as zhihu from './zhihu.js';
 import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
 import { hitsSensitive } from '../public/js/data.js'; // 服务端二道过滤（双侧防线）
+import { makeUpstreamAccumulator, makeTextForwarder } from '../worker/share.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -68,73 +69,8 @@ async function serveStatic(pathname, res) {
   }
 }
 
-// ===== 上游 SSE 解析：从 OpenAI 风格帧里累积 content 全文 =====
-function makeUpstreamAccumulator() {
-  let buf = '';
-  const acc = {
-    full: '',
-    push(chunkStr) {
-      buf += chunkStr;
-      let out = '';
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
-        try {
-          out += JSON.parse(line.slice(6)).choices?.[0]?.delta?.content || '';
-        } catch { /* 半帧等下一段 */ }
-      }
-      acc.full += out;
-      return out;
-    },
-  };
-  return acc;
-}
-
-// ===== 文本转发状态机：识别 "text":" 后增量转义 JSON 字符串并转发纯文本 =====
-function makeTextForwarder(emit) {
-  let pre = '';        // 还没进入 text 字段前的缓冲（找 "text":"）
-  let inText = false;
-  let escaped = false;
-  let uni = null;      // \uXXXX 收集器
-  let closed = false;
-  return chunk => {
-    let out = '';
-    for (const ch of chunk) {
-      if (closed) break;
-      if (!inText) {
-        pre += ch;
-        const m = pre.match(/"text"\s*:\s*"$/);
-        if (m) { inText = true; pre = ''; }
-        else if (pre.length > 64) pre = pre.slice(-32); // 防爆
-        continue;
-      }
-      if (uni !== null) {
-        uni += ch;
-        if (uni.length === 4) {
-          out += String.fromCharCode(parseInt(uni, 16));
-          uni = null;
-        }
-        continue;
-      }
-      if (escaped) {
-        escaped = false;
-        if (ch === 'n') out += '\n';
-        else if (ch === 't') out += '\t';
-        else if (ch === 'u') uni = '';
-        else out += ch; // " \\ / 等
-        continue;
-      }
-      if (ch === '\\') { escaped = true; continue; }
-      if (ch === '"') { closed = true; break; } // text 字段结束
-      out += ch;
-    }
-    if (out) emit(out);
-  };
-}
-
 // 应用层 SSE 协议：{"t":"增量文本"} → ... → {"scene":{完整幕}} 或 {"error":"PARSE"} → [DONE]
+// （上游 SSE 解析与文本转发状态机见 worker/share.js，双端共用）
 async function story(req, res) {
   let ctx;
   try {
