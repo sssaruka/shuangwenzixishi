@@ -8,3 +8,6 @@ assets-src/
 functions/app/
 cloudbaserc.json
 functions/
+
+# 官方刘看山 IP 素材（仅比赛期间授权，不入公开仓库；本地开发从官方包自行放入）
+public/assets/kanshan/kanshan-*.jpg
