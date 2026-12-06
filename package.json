@@ -6,9 +6,11 @@
     "dev": "node server/server.js",
     "start": "node server/server.js",
     "test": "node --test",
-    "deploy:cf": "wrangler deploy"
+    "deploy:cf": "wrangler deploy",
+    "build:fn": "node scripts/build-fn.mjs"
   },
   "devDependencies": {
+    "@cloudbase/cli": "^3.9.5",
     "playwright-core": "^1.65.2",
     "wrangler": "^4.171.0"
   },

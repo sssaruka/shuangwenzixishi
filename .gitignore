@@ -5,3 +5,4 @@ assets-src/
 .claude/
 .wrangler/
 .dev.vars
+functions/app/

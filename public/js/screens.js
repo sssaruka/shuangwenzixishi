@@ -250,12 +250,26 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
 
   root.querySelector('#b-skip').addEventListener('click', onSkipRest);
 
-  loadScene({
-    onDelta(t) {
-      textEl.append(document.createTextNode(t));
-      textEl.scrollTop = textEl.scrollHeight;
-    },
-  }).then(({ scene, fallback }) => {
+  // 匀速打字机：真流式时逐帧放出；云函数整包返回时同样匀速放出，观感一致
+  const queue = [];
+  let draining = false;
+  const appendText = t => {
+    textEl.append(document.createTextNode(t));
+    textEl.scrollTop = textEl.scrollHeight;
+  };
+  async function drain() {
+    draining = true;
+    while (queue.length) {
+      appendText(queue.shift());
+      await new Promise(r => setTimeout(r, 26));
+    }
+    draining = false;
+  }
+  const pace = t => { queue.push(t); if (!draining) drain(); };
+  const drained = () => new Promise(r => (function chk() { (!draining && !queue.length) ? r() : setTimeout(chk, 60); })());
+
+  loadScene({ onDelta: pace }).then(async ({ scene, fallback }) => {
+    await drained(); // 等打字机放完再上选项与赞同动画
     loader.hidden = true;
     if (fallback) {
       // 兜底整幕替换（含流式期间已上屏的内容，防敏感词残留）

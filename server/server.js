@@ -1,17 +1,11 @@
-// 零依赖 Node 服务：静态托管 + /api/story(SSE) + /api/hotlist
+// Node 开发/备用服务器：http 薄壳 + 共享路由层 + SSE 流式
 import http from 'node:http';
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as zhihu from './zhihu.js';
-import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
-import { hitsSensitive } from '../public/js/data.js'; // 服务端二道过滤（双侧防线）
-import { makeUpstreamAccumulator, makeTextForwarder } from '../worker/share.js';
+import { route, generateStory } from './router.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.join(__dirname, '..', 'public');
-const PORT = process.env.PORT || 8080;
 
 // 极简 .env 加载（零依赖；真实环境变量优先）
 try {
@@ -21,26 +15,7 @@ try {
   }
 } catch { /* 无 .env 则跳过 */ }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.json': 'application/json; charset=utf-8',
-  '.md': 'text/plain; charset=utf-8',
-};
-
-function json(res, obj, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(obj));
-}
+const PORT = process.env.PORT || 8080;
 
 function readBody(req, limit = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -55,93 +30,33 @@ function readBody(req, limit = 1024 * 1024) {
   });
 }
 
-async function serveStatic(pathname, res) {
-  let p = decodeURIComponent(pathname);
-  if (p === '/') p = '/index.html';
-  const file = path.normalize(path.join(PUBLIC, p));
-  if (!file.startsWith(PUBLIC)) return json(res, { error: 'forbidden' }, 403);
-  try {
-    const data = await fsp.readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
-    res.end(data);
-  } catch {
-    json(res, { error: 'not found' }, 404);
-  }
-}
-
-// 应用层 SSE 协议：{"t":"增量文本"} → ... → {"scene":{完整幕}} 或 {"error":"PARSE"} → [DONE]
-// （上游 SSE 解析与文本转发状态机见 worker/share.js，双端共用）
-async function story(req, res) {
-  let ctx;
-  try {
-    ctx = JSON.parse(await readBody(req) || '{}');
-  } catch {
-    return json(res, { error: 'BAD_BODY' }, 400);
-  }
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
-
-  if (process.env.ZHIHU_MOCK === '1') return mockStory(res);
-
-  if (!process.env.ZHIHU_ACCESS_SECRET) {
-    res.write(`data: ${JSON.stringify({ error: 'NO_SECRET' })}\n\n`); res.end(); return;
-  }
-  const upstream = await zhihu.chatStream({ messages: buildMessages(ctx) }).catch(() => null);
-  if (!upstream || !upstream.ok || !upstream.body) {
-    res.write(`data: ${JSON.stringify({ error: 'UPSTREAM' })}\n\n`); res.end(); return;
-  }
-
-  const acc = makeUpstreamAccumulator();
-  const fwd = makeTextForwarder(t => res.write(`data: ${JSON.stringify({ t })}\n\n`));
-  try {
-    for await (const chunk of upstream.body) {
-      const delta = acc.push(Buffer.from(chunk).toString('utf-8'));
-      if (delta) fwd(delta);
-    }
-  } catch { /* 上游中断：尽力输出已收内容 */ }
-
-  try {
-    const scene = sceneFromChunk(acc.full || '');
-    if (hitsSensitive(scene.text)) {
-      res.write(`data: ${JSON.stringify({ error: 'SENSITIVE' })}\n\n`);
-    } else {
-      res.write(`data: ${JSON.stringify({ scene })}\n\n`);
-    }
-  } catch {
-    res.write(`data: ${JSON.stringify({ error: 'PARSE' })}\n\n`);
-  }
-  res.write('data: [DONE]\n\n');
-  res.end();
-}
-
-// mock：解析固定剧情，按文本增量帧推送（与真接口同构）
-async function mockStory(res) {
-  const scene = sceneFromChunk(MOCK_SCENE_TEXT);
-  const CHUNK = 24;
-  for (let i = 0; i < scene.text.length; i += CHUNK) {
-    res.write(`data: ${JSON.stringify({ t: scene.text.slice(i, i + CHUNK) })}\n\n`);
-    await new Promise(r => setTimeout(r, 30));
-  }
-  res.write(`data: ${JSON.stringify({ scene })}\n\n`);
-  res.write('data: [DONE]\n\n');
-  res.end();
-}
-
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
-    if (url.pathname === '/favicon.ico') {
-      res.writeHead(302, { Location: '/assets/kanshan/kanshan-1.jpg' });
-      return res.end();
+    const bodyString = req.method === 'POST' ? await readBody(req) : '';
+    const r = await route({ method: req.method, pathname: url.pathname, bodyString });
+    if (r.sse) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+      const push = obj => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      try {
+        const scene = await generateStory(r.ctx, t => push({ t }), {
+          secret: process.env.ZHIHU_ACCESS_SECRET,
+          mock: process.env.ZHIHU_MOCK === '1',
+          model: process.env.ZHIHU_MODEL,
+        });
+        push({ scene });
+      } catch (e) {
+        push({ error: e.code || 'ERR' });
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
     }
-    if (url.pathname === '/api/hotlist') {
-      const hot = await zhihu.getHotList();
-      return json(res, { items: hot.items });
-    }
-    if (url.pathname === '/api/story' && req.method === 'POST') return await story(req, res);
-    if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, { error: 'method' }, 405);
-    return await serveStatic(url.pathname, res);
+    res.writeHead(r.status, r.headers);
+    res.end(r.body);
   } catch (e) {
-    json(res, { error: String(e.message || e) }, 502);
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: String(e.message || e) }));
   }
 });
 
