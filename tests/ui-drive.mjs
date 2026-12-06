@@ -44,7 +44,7 @@ await page.click('.settle-card .btn');
 
 // ---- 4. 阅读器（mock 流式）----
 await page.waitForSelector('#b-text', { timeout: 5000 });
-await page.waitForSelector('.opt-card', { timeout: 30_000 }); // 等剧情流完+选项出现
+await page.waitForSelector('.opt-card', { timeout: 150_000 }); // 真实生成+打字机放完需要 40-60s
 await shot('04-reader');
 console.log('正文长度:', (await page.locator('#b-text').textContent()).length,
   '| 赞同:', await page.locator('#b-up').textContent(),
