@@ -94,7 +94,7 @@ export async function getHotlist(secret) {
 let allowStory = null; // 延迟初始化，读 env 中的限流配置
 export async function route(req, env = process.env) {
   // 网关剥前缀别名：/story ↔ /api/story、/hotlist ↔ /api/hotlist
-  const pathname = req.pathname.replace(/^\/(story|hotlist)$/, '/api/$1');
+  const pathname = req.pathname.replace(/^\/(story|hotlist|dev)$/, '/api/$1');
   req = { ...req, pathname };
   if (req.method === 'GET' && req.pathname === '/favicon.ico') {
     return { status: 302, headers: { Location: '/assets/kanshan/kanshan-1.jpg' }, body: '' };
