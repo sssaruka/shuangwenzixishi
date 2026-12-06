@@ -6,3 +6,4 @@ assets-src/
 .wrangler/
 .dev.vars
 functions/app/
+cloudbaserc.json

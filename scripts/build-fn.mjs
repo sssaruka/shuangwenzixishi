@@ -41,11 +41,27 @@ try {
 } catch { /* 无 .env */ }
 
 fs.writeFileSync(path.join(OUT, 'config.json'), JSON.stringify({
-  memorySize: 256,
+  memorySize: 1024,
   timeout: 60,
-  runtime: 'Nodejs18.15',
+  runtime: 'Nodejs24.11',
   installDependency: false,
   envVariables: Object.entries(env).map(([key, value]) => ({ key, value })),
+}, null, 2));
+
+// 5) cloudbaserc.json（根目录；含密钥，已 gitignore）
+fs.writeFileSync(path.join(ROOT, 'cloudbaserc.json'), JSON.stringify({
+  envId: 'private-goldfish-d0emuyw4b259b17',
+  region: 'ap-shanghai',
+  version: '2.0',
+  functionRoot: './functions',
+  functions: [{
+    name: 'app',
+    timeout: 60,
+    memorySize: 1024,
+    runtime: 'Nodejs24.11',
+    installDependency: false,
+    envVariables: env,
+  }],
 }, null, 2));
 
 const size = fs.statSync(path.join(OUT, 'index.js')).size;
