@@ -97,7 +97,7 @@ export async function route(req, env = process.env) {
   const pathname = req.pathname.replace(/^\/(story|hotlist|dev)$/, '/api/$1');
   req = { ...req, pathname };
   if (req.method === 'GET' && req.pathname === '/favicon.ico') {
-    return { status: 302, headers: { Location: '/assets/kanshan/kanshan-1.jpg' }, body: '' };
+    return { status: 302, headers: { Location: '/assets/img/favicon.png' }, body: '' };
   }
   if (req.method === 'GET' && req.pathname === '/api/dev') {
     // dev 模式总开关（?dev=1 需服务端 ALLOW_DEV_UI=1 才生效，默认关，防生产后门）
