@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as zhihu from './zhihu.js';
 import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
+import { hitsSensitive } from '../public/js/data.js'; // 服务端二道过滤（双侧防线）
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -164,7 +165,11 @@ async function story(req, res) {
 
   try {
     const scene = sceneFromChunk(acc.full || '');
-    res.write(`data: ${JSON.stringify({ scene })}\n\n`);
+    if (hitsSensitive(scene.text)) {
+      res.write(`data: ${JSON.stringify({ error: 'SENSITIVE' })}\n\n`);
+    } else {
+      res.write(`data: ${JSON.stringify({ scene })}\n\n`);
+    }
   } catch {
     res.write(`data: ${JSON.stringify({ error: 'PARSE' })}\n\n`);
   }

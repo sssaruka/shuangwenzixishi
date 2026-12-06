@@ -222,6 +222,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
         <div><b>${game.name}</b><div class="muted">知乎用户 · 重生第 ${game.beat} 幕</div></div>
         <div class="upvote">▲ <b id="b-up">3</b> 赞同</div></div>
       <div class="a-body" id="b-text"></div>
+      <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
       <div class="loader" id="b-loader">刘看山正在奋笔疾书<i>…</i></div>
       <div class="pill" id="b-kanshan" hidden></div>
       <div class="opts" id="b-opts"></div>
@@ -255,9 +256,15 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       textEl.scrollTop = textEl.scrollHeight;
     },
   }).then(({ scene, fallback }) => {
-    if (fallback) toast('AI 剧情服务开小差，已切换离线剧情模式');
     loader.hidden = true;
-    if (!textEl.textContent) textEl.textContent = scene.text; // 流式没显示过（异常路径）
+    if (fallback) {
+      // 兜底整幕替换（含流式期间已上屏的内容，防敏感词残留）
+      textEl.textContent = scene.text;
+      root.querySelector('#b-fallback-note').hidden = false;
+      toast('AI 剧情服务开小差，已切换离线剧情模式');
+    } else if (!textEl.textContent) {
+      textEl.textContent = scene.text; // 流式没显示过（异常路径）
+    }
     if (scene.kanshan_comment) { ksPill.hidden = false; ksPill.textContent = `刘看山：${scene.kanshan_comment}`; }
 
     // 赞同数滚动动画
