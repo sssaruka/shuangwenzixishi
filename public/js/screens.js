@@ -3,6 +3,10 @@ import { createPomodoro } from './timer.js';
 import { settleFocus, canAfford } from './economy.js';
 import { BACKGROUNDS } from './state.js';
 import { BEAT_TITLES, parseUpvotes, ENDINGS } from './data.js';
+import { play } from './sfx.js';
+
+// 矢量图标（game-icons.net，CC BY 3.0）——注意用根绝对路径：CSS 里 url() 相对样式表解析
+export const icon = name => `<i class="icon" style="--i:url(/assets/icons/${name}.svg)"></i>`;
 
 // ---------- 小工具 ----------
 export function el(html) {
@@ -120,7 +124,7 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
           <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
         <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
       </div>
-      <div class="live-res">💡 +<b id="t-live">0</b> 灵感</div>
+      <div class="live-res">${icon('inspiration')} +<b id="t-live">0</b> 灵感</div>
       <div class="focus-tip muted">刘看山陪学中——切屏两次，本番茄作废哦</div>
       <div class="row" style="justify-content:center;gap:10px">
         <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
@@ -142,6 +146,7 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
       } else if (e.type === 'voided') {
         finish('voided');
       } else if (e.type === 'complete') {
+        play('ding');
         finish('complete');
       }
     },
@@ -191,10 +196,11 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
 }
 
 function showSettle(root, reason, result, onNext) {
-  const title = reason === 'complete' ? '🍅 番茄完成！' : reason === 'voided' ? '💔 番茄作废…' : '⏸️ 中途放弃';
-  const lines = [`灵感 +${result.inspiration}`];
-  if (result.crystal) lines.push(`专注结晶 +${result.crystal} 💎`);
-  lines.push(result.comboNext ? `连击 x${result.comboNext} 🔥` : '连击中断');
+  const title = reason === 'complete' ? `${icon('tomato')} 番茄完成！` : reason === 'voided' ? '💔 番茄作废…' : '⏸️ 中途放弃';
+  const lines = [`${icon('inspiration')} 灵感 +${result.inspiration}`];
+  if (result.crystal) lines.push(`${icon('crystal')} 专注结晶 +${result.crystal}`);
+  lines.push(result.comboNext ? `${icon('fire')} 连击 x${result.comboNext}` : '连击中断');
+  if (reason === 'complete') play('coin');
   const btnText = reason === 'complete' ? '休息 5 分钟 · 读爽文 ▸' : '再来一个番茄 ▸';
   const mask = el(`<div class="modal-mask"><div class="card settle-card">
     <h2>${title}</h2>${lines.map(l => `<div class="settle-line">${l}</div>`).join('')}
@@ -223,7 +229,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       <div class="opts" id="b-opts"></div>
     </div>
     <div class="row" style="justify-content:space-between;align-items:center">
-      <span class="muted" id="b-count"></span>
+      <span class="muted">${icon('hourglass')} <span id="b-count"></span></span>
       <button class="btn-ghost btn-small" id="b-skip">跳过休息，连下一个番茄 ▸（灵感×1.2，心态−1）</button>
     </div>`));
 
@@ -291,8 +297,8 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
     scene.options.forEach((opt, i) => {
       const ok = canAfford(game, opt.cost);
       const cost = [];
-      if (opt.cost.inspiration) cost.push(`✨${opt.cost.inspiration}`);
-      if (opt.cost.crystal) cost.push(`💎${opt.cost.crystal}`);
+      if (opt.cost.inspiration) cost.push(`${icon('sparkles')}${opt.cost.inspiration}`);
+      if (opt.cost.crystal) cost.push(`${icon('crystal')}${opt.cost.crystal}`);
       const gains = Object.entries(opt.attr_delta || {}).map(([k, v]) => `${k}${v > 0 ? '+' : ''}${v}`).join(' ');
       const c = el(`<button class="opt-card" ${ok ? '' : 'disabled'}>
         <div class="opt-label">${i + 1}. ${opt.label}</div>
@@ -313,10 +319,10 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
 // ---------- 结局屏 ----------
 export function renderEnding(root, { game, ending, onRestart, onGallery, onShare }) {
   const stats = [
-    `🍅 专注番茄 ${game.pomos} 个`,
+    `${icon('tomato')} 专注番茄 ${game.pomos} 个`,
     `▲ 累计赞同 ${game.upvotes >= 100000 ? '10w+' : game.upvotes}`,
-    `🧠 属性 智力${game.attrs['智力'] || 0} / 心态${game.attrs['心态'] || 0} / 人脉${game.attrs['人脉'] || 0}`,
-    `🌟 人生阅历 +${game.history.length}（下一世初始属性更强）`,
+    `${icon('graduate')} 属性 智力${game.attrs['智力'] || 0} / 心态${game.attrs['心态'] || 0} / 人脉${game.attrs['人脉'] || 0}`,
+    `✨ 人生阅历 +${game.history.length}（下一世初始属性更强）`,
   ];
   root.append(el(`
     <div class="card ending-card">

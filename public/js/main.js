@@ -2,7 +2,8 @@
 import { load, save, newGame } from './state.js';
 import { canAfford, applyCost } from './economy.js';
 import { fetchScene } from './story.js';
-import { renderCreate, renderFocus, renderBreak, renderEnding, renderGallery, toast } from './screens.js';
+import { renderCreate, renderFocus, renderBreak, renderEnding, renderGallery, toast, icon } from './screens.js';
+import './sfx.js'; // 按钮点击音（委托绑定）
 import { judgeEnding, ENDINGS, parseUpvotes, hitsSensitive } from './data.js';
 import { makeCard, downloadCard } from './share.js';
 
@@ -42,8 +43,8 @@ function route() {
 function updateHud() {
   const hud = document.getElementById('hud');
   const g = game && game.resources ? game : null; // 无存档/图鉴 shell 不进 HUD
-  hud.textContent = g
-    ? `💡${g.resources.inspiration} 💎${g.resources.crystal} 🔥x${g.combo} · 第${Math.min(g.beat, 10)}/10幕${DEV ? ' · ⚡开发模式' : ''}`
+  hud.innerHTML = g
+    ? `${icon('inspiration')}${g.resources.inspiration} ${icon('crystal')}${g.resources.crystal} ${icon('fire')}x${g.combo} · 第${Math.min(g.beat, 10)}/10幕${DEV ? ' · ⚡开发模式' : ''}`
     : (DEV ? '⚡开发模式（1 分钟番茄）' : '');
 }
 
