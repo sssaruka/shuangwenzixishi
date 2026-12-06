@@ -230,7 +230,8 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
     </div>
     <div class="row" style="justify-content:space-between;align-items:center">
       <span class="muted">${icon('hourglass')} <span id="b-count"></span></span>
-      <button class="btn-ghost btn-small" id="b-skip">跳过休息，连下一个番茄 ▸（灵感×1.2，心态−1）</button>
+      <button class="btn-ghost btn-small" id="b-history">📖 前情回顾</button>
+      <button class="btn-ghost btn-small" id="b-skip">跳过休息 ▸</button>
     </div>`));
 
   const textEl = root.querySelector('#b-text');
@@ -250,6 +251,22 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
   }, 1000);
 
   root.querySelector('#b-skip').addEventListener('click', onSkipRest);
+
+  // 前情回顾：完整剧情链（recap + 玩家选择 + 后果预告）
+  root.querySelector('#b-history').addEventListener('click', () => {
+    const items = (game.history || []).map(h => `
+      <div class="hist-item">
+        <div class="hist-beat">第${h.beat}幕</div>
+        <div class="hist-recap">${h.recap || '（梗概缺失）'}</div>
+        <div class="hist-choice">${h.choice ? `你的选择：${h.choice}` : ''}${h.impact ? `<span class="hist-impact"> → ${h.impact}</span>` : ''}</div>
+      </div>`).join('');
+    const mask = el(`<div class="modal-mask"><div class="card hist-card">
+      <h2>📖 前情回顾</h2>
+      ${items || '<p class="muted">故事刚刚开始，还没有前情。</p>'}
+      <button class="btn" style="width:100%">继续看本幕 ▸</button></div></div>`);
+    mask.querySelector('button').addEventListener('click', () => mask.remove());
+    root.append(mask);
+  });
 
   // 匀速打字机：真流式时逐帧放出；云函数整包返回时同样匀速放出，观感一致
   const queue = [];
@@ -298,11 +315,11 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       const ok = canAfford(game, opt.cost);
       const cost = [];
       if (opt.cost.inspiration) cost.push(`${icon('sparkles')}${opt.cost.inspiration}`);
-      if (opt.cost.crystal) cost.push(`${icon('crystal')}${opt.cost.crystal}`);
       const gains = Object.entries(opt.attr_delta || {}).map(([k, v]) => `${k}${v > 0 ? '+' : ''}${v}`).join(' ');
       const c = el(`<button class="opt-card" ${ok ? '' : 'disabled'}>
         <div class="opt-label">${i + 1}. ${opt.label}</div>
         <div class="muted">${cost.join(' ') || '免费'}${gains ? ' · ' + gains : ''}</div>
+        ${opt.impact ? `<div class="opt-impact">▸ ${opt.impact}</div>` : ''}
         ${ok ? '' : '<div class="muted need">灵感不足——去专注一个番茄吧</div>'}</button>`);
       c.addEventListener('click', () => onChoice(opt, scene));
       optsEl.append(c);

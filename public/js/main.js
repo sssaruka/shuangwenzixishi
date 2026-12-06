@@ -111,7 +111,12 @@ function handleChoice(opt, scene) {
   }
   if (!roll) toast('这一步没有完全走通，属性收益减半…');
 
-  game.history.push({ beat: game.beat, choice: opt.label });
+  game.history.push({
+    beat: game.beat,
+    recap: scene.recap || '',
+    choice: opt.label,
+    impact: opt.impact || '',
+  });
   game.upvotes += parseUpvotes(scene.upvote_arc);
   game.beat++;
   game.hotlist = null; // 本幕支线消费完毕

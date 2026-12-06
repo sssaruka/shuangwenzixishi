@@ -50,8 +50,13 @@ console.log('正文长度:', (await page.locator('#b-text').textContent()).lengt
   '| 赞同:', await page.locator('#b-up').textContent(),
   '| 选项数:', await page.locator('.opt-card').count());
 
-// ---- 5. 点一个可负担的选项 → 回到专注 ----
-await page.locator('.opt-card:not([disabled])').first().click();
+// ---- 5. 点一个可负担且不降心态的选项（避免测试随机触发 emo 结局）→ 回到专注 ----
+const safeIdx = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll('.opt-card:not([disabled])')];
+  const safe = cards.findIndex(c => !c.textContent.includes('心态-') && !c.textContent.includes('心态−'));
+  return safe >= 0 ? safe : 0;
+});
+await page.locator('.opt-card:not([disabled])').nth(safeIdx).click();
 await page.waitForSelector('.focus-scene', { timeout: 5000 });
 console.log('选项后回到专注屏 ✓ HUD:', await page.locator('#hud').textContent());
 

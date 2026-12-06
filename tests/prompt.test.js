@@ -1,30 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMessages, sceneFromChunk, SceneParseError, BEATS, MOCK_SCENE_TEXT } from '../server/prompt.js';
+import { buildMessages, sceneFromChunk, normalizeScene, SceneParseError, BEATS, MOCK_SCENE_TEXT } from '../server/prompt.js';
 
-test('buildMessages 注入节拍目标与前情', () => {
+test('buildMessages 注入节拍目标与剧情摘要链', () => {
   const m = buildMessages({
     profile: { name: '阿灿', background: '学渣觉醒', attrs: { '智力': 3, '心态': 2, '人脉': 0 } },
     beat: 3,
-    history: [{ beat: 2, choice: '当场解题打脸' }],
+    history: [{ beat: 2, recap: '月考冲进前十', choice: '报名物理竞赛', impact: '进入竞赛线' }],
   });
   assert.equal(m[0].role, 'system');
-  assert.ok(m[1].content.includes('被质疑后打脸'));
-  assert.ok(m[1].content.includes('当场解题打脸'));
+  assert.ok(m[1].content.includes('当众打脸'));
+  assert.ok(m[1].content.includes('月考冲进前十'));
+  assert.ok(m[1].content.includes('报名物理竞赛'));
+  assert.ok(m[1].content.includes('进入竞赛线'));
   assert.ok(m[1].content.includes('智力3'));
+  assert.ok(m[1].content.includes('赵天宇'));
   assert.ok(!m[1].content.includes('热榜'));
 });
 
 test('buildMessages 热榜支线分支', () => {
   const m = buildMessages({ profile: {}, beat: 4, hotlist: { title: '如何评价X', summary: '摘要内容' } });
   assert.ok(m[1].content.includes('如何评价X'));
-  assert.ok(m[1].content.includes('热榜支线窗口'));
+  assert.ok(m[1].content.includes('本幕特别任务'));
 });
 
 test('buildMessages 空 ctx 不崩', () => {
   const m = buildMessages({});
   assert.equal(m.length, 2);
   assert.ok(m[1].content.includes('第1幕'));
+});
+
+test('normalizeScene 收紧成本并补 recap/impact', () => {
+  const s = sceneFromChunk('{"text":"t","recap":"r","options":[{"label":"a","cost":{"inspiration":88},"impact":"改变下一幕"},{"label":"b"}]}');
+  assert.equal(s.options[0].cost.inspiration, 20); // 88 被钳到 20
+  assert.equal(s.options[0].cost.crystal, 0);
+  assert.equal(s.options[0].impact, '改变下一幕');
+  assert.equal(s.recap, 'r');
 });
 
 test('sceneFromChunk 剥围栏与杂质', () => {

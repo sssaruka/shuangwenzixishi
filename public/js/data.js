@@ -14,57 +14,62 @@ export const BEAT_TITLES = [
   '如果重生一次，你会怎么过高三？',
 ];
 
-// 兜底剧情：5 幕蒙太奇（不依赖前情，LLM 故障/超时/内容安全命中时无缝顶上，策划案 §4.3）
+// 兜底剧情 v2：固定班底 + 爽点闭环 + recap/impact（LLM 故障/超时/内容安全命中时无缝顶上，策划案 §4.3）
 export const FALLBACK_SCENES = [
   {
-    text: '凌晨五点半，闹钟没响我就醒了。重生第三十七天，生物钟已经先于我的意志完成了改造。台灯下摊开的错题本越来越厚，每一页都写着日期——这是我给上一世的自己写的答辩状。课间，有人在小声议论："他是不是疯了，突然这么拼。"我笑了笑，翻开下一套卷子。窗外的天刚蒙蒙亮，操场上只有我一个人在背单词，声音在冷空气里格外清晰。我知道，逆袭不是一个瞬间，而是把每一个别人看不见的清晨，都变成台阶。',
+    text: `重生第三十天，凌晨五点半，闹钟没响我就醒了。台灯下摊开的错题本已经写满三百页，每一页右上角都标着日期——这是我给上一世的自己写的答辩状。早读课，王老师把一叠试卷拍在我桌上："阿灿，摸底考你倒数第三，我教了二十年书，见过太多三分钟热度的。你要是能坚持一个月，我名字倒着写。"教室里哄的一声笑了。赵天宇在后排翘着腿接话："王老师，跟他较什么真，人家目标是年级前十呢。"又是一阵哄笑。我没抬头，把上周整理的函数错题从头到尾重做了一遍，午休时直接拿着三道全对的压轴题敲开办公室："老师，这类的题，我想跟您讨论第二种解法。"王老师看着卷子沉默了十秒，抬眼时表情已经不一样了："……你下午放学来一趟，我给你划几道竞赛题。"消息传回班里，哄笑过的人都没吭声。林小满凑过来小声说："你最近真的很邪门啊。"我把错题本推给她看扉页——上面写着：逆袭不是一个瞬间，是把每一个别人看不见的清晨，都变成台阶。`,
+    recap: '错题本写满三百页，用压轴题敲开办公室，王老师态度转变',
     options: [
-      { label: '继续保持节奏', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9 },
-      { label: '加练一套数学卷', cost: { inspiration: 15 }, attr_delta: { '智力': 1 }, success_rate: 0.8 },
-      { label: '拉同学一起晨读', cost: { inspiration: 5 }, attr_delta: { '人脉': 1 }, success_rate: 0.7 },
+      { label: '放学去办公室啃竞赛题', cost: { inspiration: 0 }, attr_delta: { '智力': 1 }, success_rate: 0.85, impact: '提前解锁竞赛线，赵天宇坐不住了' },
+      { label: '把错题方法整理成册全班共享', cost: { inspiration: 0 }, attr_delta: { '人脉': 1, '心态': 1 }, success_rate: 0.9, impact: '收获全班好感，王老师当众表扬' },
+      { label: '加练一套理综卷趁热打铁', cost: { inspiration: 12 }, attr_delta: { '智力': 1, '心态': -1 }, success_rate: 0.75, impact: '月考再进一步，但熬垮了身体埋隐患' },
     ],
-    upvote_arc: '3 → 892',
-    kanshan_comment: '凌晨五点半的闹钟，我先敬你是条汉子',
+    upvote_arc: '3 → 8920',
+    kanshan_comment: '三百页错题本，我先敬你是条汉子',
   },
   {
-    text: '又一次晚自习，教室里只剩下笔尖划过纸面的沙沙声。我把这周的错题重新抄了一遍，忽然发现上周还不会的题型，现在已经能一眼看穿出题人的意图。这种感觉像什么呢——像在黑夜里挖隧道，一锹一锹，忽然有一缕光透了进来。同桌凑过来看我的笔记，愣了半天："你这字……怎么突然好看了？"我说："因为写它的人不一样了。"回家的路上，路灯把影子拉得很长，我第一次觉得，孤独是可以享受的。',
+    text: `月考成绩贴出来那天，走廊的公告栏被围得水泄不通。红榜第三行，我的名字。人群安静了两秒，然后炸开："倒数第三进年级前十？""这剧本谁写的？"赵天宇分开人群走到榜前，盯着看了足足半分钟，脸色从红到白。他猛地转身："下次考试我要是压不回你，我把'年级第一'四个字倒过来写！"我合上手里的单词本："好啊，不过先说好——"我指了指榜上他的名字，"上次赌约的一千块和当众道歉，今天先结一下。"整个走廊倒吸凉气的声音我听得清清楚楚。王老师不知什么时候站在人群后面，这回没有泼冷水，只是抬手在我肩上按了按："进办公室说，我给你妈打个电话。"电话那头妈妈的声音都是抖的，反复就一句："真的是我儿子吗？真的是我儿子吗？"。晚上回家，餐桌上多了一道排骨。妈妈没唠叨，就说了句："吃完了早点睡。"我知道，这局，扳回来了。`,
+    recap: '月考冲进年级前十，赵天宇被迫当众道歉并立新赌约',
     options: [
-      { label: '整理错题方法论', cost: { inspiration: 10 }, attr_delta: { '智力': 1 }, success_rate: 0.8 },
-      { label: '帮同桌讲一道题', cost: { inspiration: 5 }, attr_delta: { '人脉': 1 }, success_rate: 0.75 },
-      { label: '早点休息养精神', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9 },
+      { label: '乘胜追击，报名物理竞赛', cost: { inspiration: 0 }, attr_delta: { '智力': 1 }, success_rate: 0.85, impact: '进入竞赛线，遭遇更强的对手' },
+      { label: '稳住节奏，主攻高考科目', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9, impact: '基础更牢，但赵天宇在竞赛上抢先手' },
+      { label: '拉林小满组双人学习小组', cost: { inspiration: 8 }, attr_delta: { '人脉': 1, '智力': 1 }, success_rate: 0.8, impact: '友情线升温，获得关键情报' },
     ],
-    upvote_arc: '3 → 1567',
-    kanshan_comment: '笔记变好看，是人变认真的证据',
+    upvote_arc: '3 → 2.1w',
+    kanshan_comment: '让年级第一倒着写字，这钱我出',
   },
   {
-    text: '月考成绩贴出来的那天，走廊里围满了人。我的名字在红榜上的位置又往前挪了一截，不高，但足够让某些人闭嘴。曾经当众嘲笑我的那位，路过时眼神复杂地看了我一眼，什么也没说。我没有得意——上一世的我就是太在乎这些眼光，才一步步输掉的。我把成绩单折好夹进错题本，转身回教室继续做题。真正的对手从来不是他们，是昨天的自己。晚自习下课，班主任在走廊叫住我："最近状态不错，保持住。"我点头。风把试卷吹得哗哗响，像掌声。',
+    text: `物理竞赛初赛前夜，教室只剩我一个人。桌上摊着三个月的竞赛题集，页边写满批注。赵天宇不知什么时候站在门口，手里转着笔："知道吗，这题集我初二就刷完了。你现在的样子，像极了一只想跟火车赛跑的蜗牛。"我把最后一道大题解完，合上笔帽："火车也会晚点。何况——"我把演算纸推过去，"这道题你的解法漏了一个边界条件，第二问会算出负质量。"他愣住，抓过纸快速扫了一遍，脸色慢慢变了。第二天初赛，那道题原题出现，分值二十。出考场时赵天宇从我身边走过，脚步停了半秒："……决赛见。"这三个字，是我重生以来听过他说的第一句人话。林小满在门口举着水瓶等我，一边给我递水一边咋咋呼呼："刚才赵天宇那表情绝了！我得记进小本本！"王老师在办公室门口抽烟——被他掐了又点的样子出卖了——见我出来，只说了四个字："别飘，继续。"。`,
+    recap: '竞赛初赛指出赵天宇解法漏洞，宿敌首次露出敬意',
     options: [
-      { label: '乘胜追击刷难题', cost: { inspiration: 15 }, attr_delta: { '智力': 1 }, success_rate: 0.75 },
-      { label: '稳住心态查漏补缺', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9 },
-      { label: '感谢老师的关注', cost: { inspiration: 5 }, attr_delta: { '人脉': 1 }, success_rate: 0.8 },
+      { label: '全力冲刺决赛，冲击省一', cost: { inspiration: 0 }, attr_delta: { '智力': 1, '心态': -1 }, success_rate: 0.8, impact: '决赛一战成名，但体力透支' },
+      { label: '匀出时间保高考基本盘', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9, impact: '两条战线都稳，故事转向家庭线' },
+      { label: '和赵天宇化敌为友组队备考', cost: { inspiration: 10 }, attr_delta: { '人脉': 1, '智力': 1 }, success_rate: 0.7, impact: '宿敌变盟友，解锁隐藏剧情' },
     ],
-    upvote_arc: '3 → 4306',
-    kanshan_comment: '让某些人闭嘴的最好方式，是红榜',
+    upvote_arc: '3 → 4.6w',
+    kanshan_comment: '火车也会晚点，蜗牛干得漂亮',
   },
   {
-    text: '周末的图书馆，我占了个靠窗的位置。阳光斜斜地铺在桌面上，把《五年高考三年模拟》的封面照得发亮。邻座是个陌生女生，也在刷题，我们谁也没打扰谁，却在同一个空间里各自拼命。中午出去吃饭，回来发现她帮我守住了座位，还留了张纸条："帮你占着，加油。"我笑了笑，把纸条夹进书里。高三就是这样，人和人之间隔着题海，又靠着一句"加油"连在一起。下午做了一套理综，错的比上周少了六道。日子平淡，但每一步都算数。',
+    text: `家里出事的消息是林小满先知道的。那天晚自习她一直欲言又止，最后塞给我一张纸条：你妈妈中午来学校找王老师，好像……你爸的公司出问题了。我心里一沉。上一世这个时间点，家里正是最难的时候，而我正在网吧里通宵，一无所知。下课铃一响我就往家跑。推开门，妈妈坐在沙发上，茶几上放着一沓账单，见我进来慌忙去收。我按住她的手，第一次以一个"大人"的姿态："妈，多少？"她眼圈一下红了："大人的事你不用管，你只管念你的书。"我把这三个月的错题本、成绩单、竞赛初赛的排名一样一样摆在她面前："你看，我能行的。家里的事，我们仨一起扛。今晚开始，我每周家教两次，能挣一点是一点。"妈妈摸着那张年级前十的成绩单，眼泪砸在纸上，却笑了："好，好，我儿子长大了。"那一晚我学到比任何压轴题都重要的东西：逆袭不只是分数，是在命运出手时，你有资格说"我来"。`,
+    recap: '家中生变，主角用成绩和担当稳住妈妈，学会共同扛起',
     options: [
-      { label: '回赠一张加油纸条', cost: { inspiration: 5 }, attr_delta: { '人脉': 1 }, success_rate: 0.8 },
-      { label: '继续刷完这套理综', cost: { inspiration: 10 }, attr_delta: { '智力': 1 }, success_rate: 0.8 },
-      { label: '闭眼休息十分钟', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9 },
+      { label: '做家教分担家用，学业不停', cost: { inspiration: 0 }, attr_delta: { '心态': 1, '人脉': 1 }, success_rate: 0.85, impact: '家境慢慢好转，王老师暗中相助' },
+      { label: '全力冲刺竞赛奖金路线', cost: { inspiration: 0 }, attr_delta: { '智力': 1 }, success_rate: 0.8, impact: '决赛奖金成为转机，压力拉满' },
+      { label: '向王老师和学校申请助学金', cost: { inspiration: 6 }, attr_delta: { '人脉': 1, '心态': 1 }, success_rate: 0.8, impact: '意外获得匿名资助，身世线索浮现' },
     ],
-    upvote_arc: '3 → 2103',
-    kanshan_comment: '陌生人的加油纸条，是高三限定温柔',
+    upvote_arc: '3 → 7.8w',
+    kanshan_comment: '"我来"两个字，比一百句加油都重',
   },
   {
-    text: '距离高考还有一百天。教室后墙的倒计时牌每天翻一页，像心跳。我翻开这几个月攒下的错题本，从第一页看到最后一页，忽然有点想哭——原来我已经走了这么远。开学时那个全班倒数第三的我，现在能稳定在年级前五十。这不是奇迹，这只是两百多个清晨和深夜的复利。同桌递来一颗糖："百日誓师大会上，老师点名表扬你了。"我把糖含在嘴里，是橘子味的。上一世这个时候，我正在网吧里通宵。这一世，我坐在教室里，心里亮堂堂的。',
+    text: `高考前最后一节晚自习，教室后墙的倒计时牌写着"1"。王老师破天荒没讲题，就站在讲台上看着我们，看了很久："我教了二十年书，见过太多聪明的孩子。但阿灿——"他顿了顿，看了我一眼，"是我见过唯一一个把'努力'两个字写成三百页错题本的。明天进考场，你们谁都别怕。"赵天宇在前面没回头，但他的耳朵是红的。散场时他扔给我一瓶水："考场见。这次，别让我。"我拧开水瓶喝了一口，是甜的。走出教学楼，妈妈站在校门口的梧桐树下，手里拎着保温桶，里面是她凌晨四点起来炖的汤。林小满在后面喊："考完去看海啊——说好的！"我回头朝他们挥手。上一世的这个夜晚，我在网吧里对人生认输。这一世，我带着三百页错题本、一场还没兑现的赌约、和一群把我当自己人的家伙，走向考场。风把梧桐叶吹得哗哗响，像掌声。`,
+    recap: '高考前夜全班和解，妈妈林小满守候，一切就绪只欠东风',
     options: [
-      { label: '写下百日冲刺计划', cost: { inspiration: 10 }, attr_delta: { '智力': 1, '心态': 1 }, success_rate: 0.8 },
-      { label: '和同桌击掌约定', cost: { inspiration: 5 }, attr_delta: { '人脉': 1, '心态': 1 }, success_rate: 0.85 },
-      { label: '给自己放半天假', cost: { inspiration: 0 }, attr_delta: { '心态': 2 }, success_rate: 0.9 },
+      { label: '平常心应考，稳字当头', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9, impact: '稳定发挥，走向清北结局线' },
+      { label: '放手一搏押注压轴题', cost: { inspiration: 0 }, attr_delta: { '智力': 1, '心态': -1 }, success_rate: 0.7, impact: '高风险高回报，结局波动剧烈' },
+      { label: '考后把学习方法写成知乎回答', cost: { inspiration: 10 }, attr_delta: { '人脉': 1 }, success_rate: 0.8, impact: '意外爆红，解锁隐藏结局线索' },
     ],
-    upvote_arc: '3 → 9999+',
-    kanshan_comment: '两百多个清晨的复利，才是真爽文',
+    upvote_arc: '3 → 10w+',
+    kanshan_comment: '三百页错题本，明天就是它的答辩现场',
   },
 ];
 
@@ -78,7 +83,7 @@ export function hitsSensitive(text = '') {
   return SENSITIVE_WORDS.some(w => text.includes(w));
 }
 
-// Scene 解析（与 server/prompt.js sceneFromChunk 同构的客户端副本——浏览器无法导入 server 目录）
+// Scene 解析（与 server/prompt.js 同构的客户端副本——浏览器无法导入 server 目录）
 export function parseScene(fullText) {
   const m = String(fullText).match(/\{[\s\S]*\}/);
   if (!m) throw new Error('bad json');
@@ -89,10 +94,12 @@ export function parseScene(fullText) {
   }
   scene.options = scene.options.map(o => ({
     label: String(o.label || '继续'),
-    cost: { inspiration: Number(o.cost?.inspiration) || 0, crystal: Number(o.cost?.crystal) || 0 },
+    cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
     attr_delta: o.attr_delta || {},
     success_rate: Math.min(1, Math.max(0.1, Number(o.success_rate) || 0.8)),
+    impact: String(o.impact || '').slice(0, 30),
   }));
+  scene.recap = String(scene.recap || scene.text.slice(0, 50)).slice(0, 60);
   scene.upvote_arc = String(scene.upvote_arc || '3 → 128');
   scene.kanshan_comment = String(scene.kanshan_comment || '').slice(0, 30);
   return scene;
