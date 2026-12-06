@@ -1,10 +1,117 @@
-// 404 占位服务 —— Task 4 补全静态服务与 API 路由
+// 零依赖 Node 服务：静态托管 + /api/story(SSE) + /api/hotlist
 import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as zhihu from './zhihu.js';
+import { buildMessages, MOCK_SCENE_TEXT } from './prompt.js';
 
-const server = http.createServer((req, res) => {
-  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('not ready yet');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(__dirname, '..', 'public');
+const PORT = process.env.PORT || 8080;
+
+// 极简 .env 加载（零依赖；真实环境变量优先）
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf-8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+  }
+} catch { /* 无 .env 则跳过 */ }
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+};
+
+function json(res, obj, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(obj));
+}
+
+function readBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    req.on('error', reject);
+  });
+}
+
+async function serveStatic(pathname, res) {
+  let p = decodeURIComponent(pathname);
+  if (p === '/') p = '/index.html';
+  const file = path.normalize(path.join(PUBLIC, p));
+  if (!file.startsWith(PUBLIC)) return json(res, { error: 'forbidden' }, 403);
+  try {
+    const data = await fsp.readFile(file);
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+    res.end(data);
+  } catch {
+    json(res, { error: 'not found' }, 404);
+  }
+}
+
+// mock：把固定剧情文本切成 SSE 帧，帧间隔 30ms，模拟流式
+async function mockStory(res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+  const CHUNK = 48;
+  for (let i = 0; i < MOCK_SCENE_TEXT.length; i += CHUNK) {
+    const piece = MOCK_SCENE_TEXT.slice(i, i + CHUNK);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`);
+    await new Promise(r => setTimeout(r, 30));
+  }
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
+async function story(req, res) {
+  let ctx;
+  try {
+    ctx = JSON.parse(await readBody(req) || '{}');
+  } catch {
+    return json(res, { error: 'BAD_BODY' }, 400);
+  }
+  if (process.env.ZHIHU_MOCK === '1') return mockStory(res);
+  if (!process.env.ZHIHU_ACCESS_SECRET) return json(res, { error: 'NO_SECRET' }, 503);
+
+  const upstream = await zhihu.chatStream({ messages: buildMessages(ctx) }).catch(() => null);
+  if (!upstream || !upstream.ok) {
+    return json(res, { error: 'UPSTREAM', status: upstream ? upstream.status : 0 }, 502);
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+  for await (const chunk of upstream.body) res.write(chunk);
+  res.end();
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname === '/api/hotlist') {
+      const hot = await zhihu.getHotList();
+      return json(res, { items: hot.items });
+    }
+    if (url.pathname === '/api/story' && req.method === 'POST') return await story(req, res);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, { error: 'method' }, 405);
+    return await serveStatic(url.pathname, res);
+  } catch (e) {
+    json(res, { error: String(e.message || e) }, 502);
+  }
 });
-server.listen(process.env.PORT || 8080, () => {
-  console.log(`[scaffold] listening on ${process.env.PORT || 8080}`);
-});
+
+server.listen(PORT, () => console.log(`[app] http://localhost:${PORT} mock=${process.env.ZHIHU_MOCK === '1'}`));
