@@ -169,7 +169,7 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false, settl
       <div class="focus-tip muted">刘看山陪学中——灵感攒够了，休息时就能解锁更爽的剧情选项。切屏两次番茄作废哦</div>
       <div class="row" style="justify-content:center;gap:10px">
         <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
-        ${dev ? '<button class="btn-ghost btn-small" id="t-skip">⚡ 跳过番茄（测试）</button>' : ''}
+        <button class="btn-ghost btn-small" id="t-skip">⏩ 跳过番茄 · 快速体验剧情</button>
       </div>
     </div>`));
 
@@ -221,9 +221,9 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false, settl
     if (confirm('确定放弃这个番茄吗？将按已专注分钟折算灵感（不惩罚）。')) pomo.abort();
   });
 
-  // 测试跳过：按标准 25 分钟满额结算（测试者应获得与真实玩家同等的资源）
+  // 跳过番茄（快速体验）：按当前时长档满额完美结算（dev 模式 1 分钟档保底按 25 结）
   const skipBtn = root.querySelector('#t-skip');
-  if (skipBtn) skipBtn.addEventListener('click', () => finish('complete', 25));
+  if (skipBtn) skipBtn.addEventListener('click', () => finish('complete', Math.max(focusMin, 25)));
 
   // abort 不走 onEvent（避免与 voided 判定纠缠），用轮询兜底触发结算
   function finish(reason, forcedMinutes) {
