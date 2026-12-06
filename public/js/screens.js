@@ -49,6 +49,7 @@ export function renderCreate(root, onStart, onGallery) {
     <div class="card">
       <h1>开局：捏一个重生的你</h1>
       <p class="muted">你将重生回高三，用一个个专注的番茄钟，写一部自己的逆袭爽文。</p>
+      <p class="muted" style="margin-top:-8px">玩法：<b>专注番茄 → 攒「灵感」（剧情货币）→ 灵感解锁爽文里的关键选择</b>。学得越久，剧情越爽。</p>
       <div class="field"><label>姓名</label><input type="text" id="f-name" maxlength="8" placeholder="点击输入，最多 8 字"></div>
       <div class="field"><label>性别</label><div class="seg" id="f-gender"></div></div>
       <div class="field"><label>出身背景（决定初始加成）</label><div class="bg-cards" id="f-bg"></div></div>
@@ -124,8 +125,8 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
           <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
         <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
       </div>
-      <div class="live-res">${icon('inspiration')} +<b id="t-live">0</b> 灵感</div>
-      <div class="focus-tip muted">刘看山陪学中——切屏两次，本番茄作废哦</div>
+      <div class="live-res">${icon('inspiration')} +<b id="t-live">0</b> 灵感 <span class="muted" style="opacity:.8">（剧情货币·完番茄 +25）</span></div>
+      <div class="focus-tip muted">刘看山陪学中——灵感攒够了，休息时就能解锁更爽的剧情选项。切屏两次番茄作废哦</div>
       <div class="row" style="justify-content:center;gap:10px">
         <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
         ${dev ? '<button class="btn-ghost btn-small" id="t-skip">⚡ 跳过番茄（测试）</button>' : ''}
@@ -169,9 +170,9 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
     if (confirm('确定放弃这个番茄吗？将按已专注分钟折算灵感（不惩罚）。')) pomo.abort();
   });
 
-  // 测试跳过：按满时长完美结算，立刻进爽文
+  // 测试跳过：按标准 25 分钟满额结算（测试者应获得与真实玩家同等的资源）
   const skipBtn = root.querySelector('#t-skip');
-  if (skipBtn) skipBtn.addEventListener('click', () => finish('complete', focusMin));
+  if (skipBtn) skipBtn.addEventListener('click', () => finish('complete', 25));
 
   // abort 不走 onEvent（避免与 voided 判定纠缠），用轮询兜底触发结算
   function finish(reason, forcedMinutes) {
@@ -320,7 +321,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
         <div class="opt-label">${i + 1}. ${opt.label}</div>
         <div class="muted">${cost.join(' ') || '免费'}${gains ? ' · ' + gains : ''}</div>
         ${opt.impact ? `<div class="opt-impact">▸ ${opt.impact}</div>` : ''}
-        ${ok ? '' : '<div class="muted need">灵感不足——去专注一个番茄吧</div>'}</button>`);
+        ${ok ? '' : `<div class="muted need">灵感不足（还差 ${opt.cost.inspiration - game.resources.inspiration}）——完成一个番茄 +25</div>`}</button>`);
       c.addEventListener('click', () => onChoice(opt, scene));
       optsEl.append(c);
     });
