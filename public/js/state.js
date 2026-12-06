@@ -13,6 +13,7 @@ export function newGame({ name, gender, backgroundId }) {
     name: name || '匿名玩家',
     gender: gender || '其他',
     background: bg.name,
+    backgroundId: bg.id,
     attrs: { '智力': 0, '心态': 0, '人脉': 0, ...bg.bonus },
     unspent: 5,
     resources: { inspiration: 0, crystal: 0 },

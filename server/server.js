@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as zhihu from './zhihu.js';
-import { buildMessages, MOCK_SCENE_TEXT } from './prompt.js';
+import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -67,19 +67,73 @@ async function serveStatic(pathname, res) {
   }
 }
 
-// mock：把固定剧情文本切成 SSE 帧，帧间隔 30ms，模拟流式
-async function mockStory(res) {
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
-  const CHUNK = 48;
-  for (let i = 0; i < MOCK_SCENE_TEXT.length; i += CHUNK) {
-    const piece = MOCK_SCENE_TEXT.slice(i, i + CHUNK);
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`);
-    await new Promise(r => setTimeout(r, 30));
-  }
-  res.write('data: [DONE]\n\n');
-  res.end();
+// ===== 上游 SSE 解析：从 OpenAI 风格帧里累积 content 全文 =====
+function makeUpstreamAccumulator() {
+  let buf = '';
+  const acc = {
+    full: '',
+    push(chunkStr) {
+      buf += chunkStr;
+      let out = '';
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
+        try {
+          out += JSON.parse(line.slice(6)).choices?.[0]?.delta?.content || '';
+        } catch { /* 半帧等下一段 */ }
+      }
+      acc.full += out;
+      return out;
+    },
+  };
+  return acc;
 }
 
+// ===== 文本转发状态机：识别 "text":" 后增量转义 JSON 字符串并转发纯文本 =====
+function makeTextForwarder(emit) {
+  let pre = '';        // 还没进入 text 字段前的缓冲（找 "text":"）
+  let inText = false;
+  let escaped = false;
+  let uni = null;      // \uXXXX 收集器
+  let closed = false;
+  return chunk => {
+    let out = '';
+    for (const ch of chunk) {
+      if (closed) break;
+      if (!inText) {
+        pre += ch;
+        const m = pre.match(/"text"\s*:\s*"$/);
+        if (m) { inText = true; pre = ''; }
+        else if (pre.length > 64) pre = pre.slice(-32); // 防爆
+        continue;
+      }
+      if (uni !== null) {
+        uni += ch;
+        if (uni.length === 4) {
+          out += String.fromCharCode(parseInt(uni, 16));
+          uni = null;
+        }
+        continue;
+      }
+      if (escaped) {
+        escaped = false;
+        if (ch === 'n') out += '\n';
+        else if (ch === 't') out += '\t';
+        else if (ch === 'u') uni = '';
+        else out += ch; // " \\ / 等
+        continue;
+      }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') { closed = true; break; } // text 字段结束
+      out += ch;
+    }
+    if (out) emit(out);
+  };
+}
+
+// 应用层 SSE 协议：{"t":"增量文本"} → ... → {"scene":{完整幕}} 或 {"error":"PARSE"} → [DONE]
 async function story(req, res) {
   let ctx;
   try {
@@ -87,21 +141,57 @@ async function story(req, res) {
   } catch {
     return json(res, { error: 'BAD_BODY' }, 400);
   }
-  if (process.env.ZHIHU_MOCK === '1') return mockStory(res);
-  if (!process.env.ZHIHU_ACCESS_SECRET) return json(res, { error: 'NO_SECRET' }, 503);
-
-  const upstream = await zhihu.chatStream({ messages: buildMessages(ctx) }).catch(() => null);
-  if (!upstream || !upstream.ok) {
-    return json(res, { error: 'UPSTREAM', status: upstream ? upstream.status : 0 }, 502);
-  }
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
-  for await (const chunk of upstream.body) res.write(chunk);
+
+  if (process.env.ZHIHU_MOCK === '1') return mockStory(res);
+
+  if (!process.env.ZHIHU_ACCESS_SECRET) {
+    res.write(`data: ${JSON.stringify({ error: 'NO_SECRET' })}\n\n`); res.end(); return;
+  }
+  const upstream = await zhihu.chatStream({ messages: buildMessages(ctx) }).catch(() => null);
+  if (!upstream || !upstream.ok || !upstream.body) {
+    res.write(`data: ${JSON.stringify({ error: 'UPSTREAM' })}\n\n`); res.end(); return;
+  }
+
+  const acc = makeUpstreamAccumulator();
+  const fwd = makeTextForwarder(t => res.write(`data: ${JSON.stringify({ t })}\n\n`));
+  try {
+    for await (const chunk of upstream.body) {
+      const delta = acc.push(Buffer.from(chunk).toString('utf-8'));
+      if (delta) fwd(delta);
+    }
+  } catch { /* 上游中断：尽力输出已收内容 */ }
+
+  try {
+    const scene = sceneFromChunk(acc.full || '');
+    res.write(`data: ${JSON.stringify({ scene })}\n\n`);
+  } catch {
+    res.write(`data: ${JSON.stringify({ error: 'PARSE' })}\n\n`);
+  }
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
+// mock：解析固定剧情，按文本增量帧推送（与真接口同构）
+async function mockStory(res) {
+  const scene = sceneFromChunk(MOCK_SCENE_TEXT);
+  const CHUNK = 24;
+  for (let i = 0; i < scene.text.length; i += CHUNK) {
+    res.write(`data: ${JSON.stringify({ t: scene.text.slice(i, i + CHUNK) })}\n\n`);
+    await new Promise(r => setTimeout(r, 30));
+  }
+  res.write(`data: ${JSON.stringify({ scene })}\n\n`);
+  res.write('data: [DONE]\n\n');
   res.end();
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (url.pathname === '/favicon.ico') {
+      res.writeHead(302, { Location: '/assets/kanshan/kanshan-1.jpg' });
+      return res.end();
+    }
     if (url.pathname === '/api/hotlist') {
       const hot = await zhihu.getHotList();
       return json(res, { items: hot.items });
