@@ -98,6 +98,9 @@ export async function getHotlist(secret) {
 
 // 路由入口：req = {method, pathname, bodyString}
 export async function route(req, env = process.env) {
+  // 网关剥前缀别名：/story ↔ /api/story、/hotlist ↔ /api/hotlist
+  const pathname = req.pathname.replace(/^\/(story|hotlist)$/, '/api/$1');
+  req = { ...req, pathname };
   if (req.method === 'GET' && req.pathname === '/favicon.ico') {
     return { status: 302, headers: { Location: '/assets/kanshan/kanshan-1.jpg' }, body: '' };
   }

@@ -15,7 +15,7 @@ try {
   }
 } catch { /* 无 .env 则跳过 */ }
 
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || 9000; // HTTP 云函数平台标准端口；本地 .env 可覆盖
 
 function readBody(req, limit = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -60,4 +60,4 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`[app] http://localhost:${PORT} mock=${process.env.ZHIHU_MOCK === '1'}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`[app] listening on 0.0.0.0:${PORT} mock=${process.env.ZHIHU_MOCK === '1'}`));

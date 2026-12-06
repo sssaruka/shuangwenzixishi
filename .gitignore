@@ -7,3 +7,4 @@ assets-src/
 .dev.vars
 functions/app/
 cloudbaserc.json
+functions/
