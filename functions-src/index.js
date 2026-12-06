@@ -2,14 +2,20 @@
 // URL 化不支持流式响应：缓冲全部增量帧后一次性返回，前端匀速放出（打字机观感不变）
 import { route, generateStory } from '../server/router.js';
 
+// 云函数网关会在路径前加函数名前缀（如 /web/api/story）。应用自身的根路径固定为
+// api/assets/css/js；首段不属于这些根时视为网关前缀剥掉。带点的文件名
+// （/index.html、/favicon.ico）不含于 [a-z0-9_-]，天然不会被误剥。
+const APP_ROOTS = new Set(['api', 'assets', 'css', 'js']);
+export function stripGatewayPrefix(pathname) {
+  const stripped = String(pathname || '/').replace(/^\/([a-z0-9_-]+)(?=\/|$)/i, (m, seg) =>
+    APP_ROOTS.has(seg.toLowerCase()) ? m : '');
+  return stripped || '/';
+}
+
 export const main = async (event /* , context */) => {
   // HTTP 访问服务（URL化）事件：{path, httpMethod, headers, body, isBase64Encoded}
-  let pathname = event.path || '/';
+  const pathname = stripGatewayPrefix(event.path || '/');
   const method = event.httpMethod || 'GET';
-
-  // 云函数路径带函数名前缀（如 /app/api/story），剥掉
-  pathname = pathname.replace(/^\/[a-z0-9_-]+(?=\/|$)/i, m =>
-    /^\/(api|assets|favicon\.ico|css|js)$/i.test(m) || !m.slice(1).includes('/') ? '' : m) || '/';
 
   const bodyString = event.isBase64Encoded
     ? Buffer.from(event.body || '', 'base64').toString('utf-8')

@@ -24,6 +24,7 @@ export default {
       return story(request, env);
     }
     if (url.pathname === '/api/hotlist') return hotlist(env);
+    if (url.pathname === '/api/dev') return jsonResp({ allowed: env.ALLOW_DEV_UI === '1' });
     return env.ASSETS.fetch(request);
   },
 };

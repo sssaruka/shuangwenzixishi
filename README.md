@@ -26,7 +26,7 @@ cp .env.example .env   # 填入真实值
 npm run dev            # http://localhost:8080
 ```
 
-- 开发调试用 `http://localhost:8080/?dev=1`：番茄缩为 1 分钟 + 出现「⚡跳过番茄（测试）」按钮（按满额 25 灵感结算）
+- 开发调试用 `http://localhost:8080/?dev=1`（需 `.env` 设 `ALLOW_DEV_UI=1`，服务端默认关闭防生产后门）：番茄缩为 1 分钟 + 出现「⚡跳过番茄（测试）」按钮（按满额 25 灵感结算）
 - 无 Secret 也能跑：`.env` 里 `ZHIHU_MOCK=1` 走内置 mock 剧情（不耗直答额度）
 
 ## 常用命令

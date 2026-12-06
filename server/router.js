@@ -23,6 +23,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.md': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
 };
 
 export function json(obj, status = 200) {
@@ -30,7 +31,8 @@ export function json(obj, status = 200) {
 }
 
 function serveStatic(pathname) {
-  let p = decodeURIComponent(pathname);
+  let p;
+  try { p = decodeURIComponent(pathname); } catch { return json({ error: 'bad path' }, 400); }
   if (p === '/') p = '/index.html';
   const file = path.normalize(path.join(PUBLIC, p));
   if (!file.startsWith(PUBLIC)) return json({ error: 'forbidden' }, 403);
@@ -93,11 +95,14 @@ export async function generateStory(ctx, emit, { secret, mock, model }) {
   return scene;
 }
 
-// 热榜模块级缓存 1 小时（额度 100 次/天；与 worker/index.js 同策略）。空结果不进缓存，防鉴权失败被缓存住
-let hotCache = { at: 0, items: [] };
+// 热榜模块级缓存 1 小时（额度 100 次/天；与 worker/index.js 同策略）。
+// 空结果不进缓存（防鉴权失败被缓存住）；按 secret 隔离（换密钥不吃旧账号的缓存）
+let hotCache = { at: 0, secret: null, items: [] };
 export async function getHotlist(secret) {
   if (!secret) return { items: [] };
-  if (Date.now() - hotCache.at < 3600_000 && hotCache.items.length) return { items: hotCache.items };
+  if (secret === hotCache.secret && Date.now() - hotCache.at < 3600_000 && hotCache.items.length) {
+    return { items: hotCache.items };
+  }
   try {
     const r = await fetch(`${ZHIHU_BASE}/api/v1/content/hot_list`, { headers: authHeaders(secret) });
     if (!r.ok) return { items: [] };
@@ -105,7 +110,7 @@ export async function getHotlist(secret) {
     const items = (d?.Data?.Items || d?.Items || []).map(i => ({
       title: i.Title, url: i.Url, summary: i.Summary || '',
     }));
-    if (items.length) hotCache = { at: Date.now(), items };
+    if (items.length) hotCache = { at: Date.now(), secret, items };
     return { items };
   } catch {
     return { items: [] };
@@ -120,6 +125,10 @@ export async function route(req, env = process.env) {
   req = { ...req, pathname };
   if (req.method === 'GET' && req.pathname === '/favicon.ico') {
     return { status: 302, headers: { Location: '/assets/kanshan/kanshan-1.jpg' }, body: '' };
+  }
+  if (req.method === 'GET' && req.pathname === '/api/dev') {
+    // dev 模式总开关（?dev=1 需服务端 ALLOW_DEV_UI=1 才生效，默认关，防生产后门）
+    return json({ allowed: env.ALLOW_DEV_UI === '1' });
   }
   if (req.method === 'GET' && req.pathname === '/api/hotlist') {
     return json(await getHotlist(env.ZHIHU_ACCESS_SECRET));

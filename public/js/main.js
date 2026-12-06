@@ -7,9 +7,11 @@ import './sfx.js'; // 按钮点击音（委托绑定）
 import { judgeEnding, ENDINGS, parseUpvotes, hitsSensitive } from './data.js';
 import { makeCard, downloadCard } from './share.js';
 
-const DEV = new URLSearchParams(location.search).has('dev');
-const FOCUS_MIN = DEV ? 1 : 25;
-const BREAK_MIN = DEV ? 1 : 5;
+// dev 模式 = URL 带 dev 参数 且 服务端 env ALLOW_DEV_UI=1（默认全关，防生产后门）
+const DEV_URL = new URLSearchParams(location.search).has('dev');
+let DEV = false;
+let FOCUS_MIN = 25;
+let BREAK_MIN = 5;
 const PHASES = ['create', 'focus', 'break', 'ending', 'gallery'];
 
 let game = load();
@@ -30,7 +32,7 @@ function route() {
   } else if (phase === 'break') {
     cleanup = renderBreak(root, {
       game, breakMin: BREAK_MIN, hotlist: game.hotlist || null,
-      loadScene: cb => fetchScene(storyCtx(), cb),
+      loadScene: loadSceneCached,
       onChoice: handleChoice, onSkipRest: handleSkipRest,
     });
   } else if (phase === 'ending') {
@@ -57,6 +59,19 @@ function storyCtx() {
   };
 }
 
+// 本幕场景回放：休息屏刷新时直接回放缓存幕（含兜底幕），不再重复请求 /api/story 烧额度
+async function loadSceneCached(cb) {
+  if (game.cachedScene && game.cachedScene.beat === game.beat) {
+    const { scene } = game.cachedScene;
+    for (let i = 0; i < scene.text.length; i += 24) cb.onDelta?.(scene.text.slice(i, i + 24));
+    return { scene, fallback: false };
+  }
+  const r = await fetchScene(storyCtx(), cb);
+  game.cachedScene = { beat: game.beat, scene: r.scene };
+  save(game);
+  return r;
+}
+
 // ---------- 流程处理器 ----------
 
 function handleStart(form) {
@@ -73,24 +88,28 @@ function handleSettle({ result, reason }) {
   game.resources.inspiration += insp;
   game.resources.crystal += result.crystal;
   game.combo = result.comboNext;
-  if (reason === 'complete') game.pomos++;
   if (reason === 'complete') {
-    const go = () => { game.phase = 'break'; save(game); route(); };
-    Promise.race([prepareHotlist(), new Promise(r => setTimeout(r, 3000))]).then(go);
+    game.pomos++;
+    // 有界等待（prepareHotlist 内部 ≤2.5s 超时必然返回），返回后再进休息屏并落盘，
+    // 消除「晚到的热榜结果不落盘/错带给下一幕」的竞态
+    prepareHotlist().then(() => { game.phase = 'break'; save(game); route(); });
   } else { game.phase = 'focus'; save(game); route(); }
 }
 
-// 热榜支线（策划案 §3.2）：每幕 20% 概率触发，第 4 幕保底；持久化进存档防刷新丢失；失败静默降级
+// 热榜支线（策划案 §3.2）：每幕 20% 概率触发，第 4 幕保底；失败/超时静默降级为普通幕
 async function prepareHotlist() {
   game.hotlist = null;
   const force = game.beat === 4;
   if (!force && Math.random() >= 0.2) return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
   try {
-    const r = await fetch('/api/hotlist');
+    const r = await fetch('/api/hotlist', { signal: ctrl.signal });
     const j = await r.json();
     const items = (j.items || []).filter(i => i.title && !hitsSensitive(i.title));
     if (items.length) game.hotlist = items[Math.floor(Math.random() * items.length)];
-  } catch { /* 接口失败 → 普通幕 */ }
+  } catch { /* 接口失败/超时 → 普通幕 */ }
+  finally { clearTimeout(timer); }
 }
 
 function handleSkipRest() {
@@ -120,6 +139,7 @@ function handleChoice(opt, scene) {
   game.upvotes += parseUpvotes(scene.upvote_arc);
   game.beat++;
   game.hotlist = null; // 本幕支线消费完毕
+  game.cachedScene = null; // 场景已消费，下一幕重新拉取
 
   if ((game.attrs['心态'] || 0) <= 0) {
     game.pendingEndingId = 'emo'; game.phase = 'ending';
@@ -169,4 +189,13 @@ function routeTo(p) {
   route();
 }
 
-route();
+// dev 模式需服务端显式开启（GET /api/dev ← env ALLOW_DEV_UI=1）；接口异常按关闭处理
+async function boot() {
+  if (DEV_URL) {
+    try { DEV = (await (await fetch('/api/dev')).json()).allowed === true; } catch { DEV = false; }
+    if (DEV) { FOCUS_MIN = 1; BREAK_MIN = 1; }
+    else console.warn('[dev] 服务端未设置 ALLOW_DEV_UI=1，开发模式未开启');
+  }
+  route();
+}
+boot();
