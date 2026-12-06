@@ -110,7 +110,7 @@ input[type="text"]:focus { border-color: var(--blue); }
 .focus-scene .desk-img { position: absolute; inset: 0; z-index: 0; }
 /* 居中主角立绘（透明底） */
 .char-hero {
-  width: min(58vw, 280px); height: auto; display: block;
+  width: min(64vw, 300px); height: auto; display: block;
   filter: drop-shadow(0 6px 14px rgba(0,0,0,.28));
 }
 .ring-wrap { position: relative; width: 168px; height: 168px; margin: 6px 0 4px; }

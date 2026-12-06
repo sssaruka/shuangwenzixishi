@@ -218,7 +218,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
         <div class="upvote">▲ <b id="b-up">3</b> 赞同</div></div>
       <div class="a-body" id="b-text"></div>
       <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
-      <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.jpg" alt="">刘看山正在奋笔疾书<i>…</i></div>
+      <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.png" alt="">刘看山正在奋笔疾书<i>…</i></div>
       <div class="pill" id="b-kanshan" hidden></div>
       <div class="opts" id="b-opts"></div>
     </div>
