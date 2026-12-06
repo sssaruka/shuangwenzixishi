@@ -47,8 +47,8 @@ function serveStatic(pathname) {
 }
 
 // 剧情生成核心：emit(t) 推增量文本；返回最终 {scene} 或抛错
-// 各端负责把 emit 的内容按自己的能力（SSE / 缓冲）送达客户端
-export async function generateStory(ctx, emit, { secret, mock, model }) {
+// 主引擎 = OpenAI 兼容接口（DeepSeek 等，env LLM_*）；无 LLM key 时回落知乎直答（env ZHIHU_ACCESS_SECRET）
+export async function generateStory(ctx, emit, { secret, mock, model, llmKey, llmBase, llmModel }) {
   if (mock) {
     const scene = sceneFromChunk(MOCK_SCENE_TEXT);
     for (let i = 0; i < scene.text.length; i += 24) {
@@ -57,13 +57,30 @@ export async function generateStory(ctx, emit, { secret, mock, model }) {
     }
     return scene;
   }
-  if (!secret) throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
 
-  const upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
-    method: 'POST',
-    headers: authHeaders(secret, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ model: model || 'zhida-agent', messages: buildMessages(ctx), stream: true }),
-  }).catch(() => null);
+  let upstream;
+  if (llmKey) {
+    // OpenAI 兼容主引擎（DeepSeek）：Bearer 鉴权 + JSON 模式保证输出合法 JSON
+    upstream = await fetch(`${(llmBase || 'https://api.deepseek.com').replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${llmKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: llmModel || 'deepseek-chat',
+        messages: buildMessages(ctx),
+        stream: true,
+        response_format: { type: 'json_object' },
+      }),
+    }).catch(() => null);
+  } else if (secret) {
+    // 回落：知乎直答（官方开放能力）
+    upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
+      method: 'POST',
+      headers: authHeaders(secret, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ model: model || 'zhida-agent', messages: buildMessages(ctx), stream: true }),
+    }).catch(() => null);
+  } else {
+    throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
+  }
   if (!upstream || !upstream.ok || !upstream.body) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
 
   const acc = makeUpstreamAccumulator();

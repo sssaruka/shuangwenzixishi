@@ -24,9 +24,20 @@ async function story(request, env) {
       try {
         if (env.ZHIHU_MOCK === '1') {
           await mockStory(push);
-        } else if (!env.ZHIHU_ACCESS_SECRET) {
-          push({ error: 'NO_SECRET' });
-        } else {
+        } else if (env.LLM_API_KEY) {
+          // OpenAI 兼容主引擎（DeepSeek）
+          const upstream = await fetch(`${(env.LLM_BASE_URL || 'https://api.deepseek.com').replace(/\/$/, '')}/chat/completions`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${env.LLM_API_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: env.LLM_MODEL || 'deepseek-chat',
+              messages: buildMessages(ctx),
+              stream: true,
+              response_format: { type: 'json_object' },
+            }),
+          }).catch(() => null);
+          await pipeUpstream(upstream, push);
+        } else if (env.ZHIHU_ACCESS_SECRET) {
           const upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
             method: 'POST',
             headers: authHeaders(env.ZHIHU_ACCESS_SECRET, { 'Content-Type': 'application/json' }),
@@ -36,27 +47,9 @@ async function story(request, env) {
               stream: true,
             }),
           }).catch(() => null);
-          if (!upstream || !upstream.ok || !upstream.body) {
-            push({ error: 'UPSTREAM' });
-          } else {
-            const acc = makeUpstreamAccumulator();
-            const fwd = makeTextForwarder(t => push({ t }));
-            const reader = upstream.body.getReader();
-            const dec = new TextDecoder();
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              const delta = acc.push(dec.decode(value, { stream: true }));
-              if (delta) fwd(delta);
-            }
-            try {
-              const scene = sceneFromChunk(acc.full || '');
-              if (hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
-              else push({ scene });
-            } catch {
-              push({ error: 'PARSE' });
-            }
-          }
+          await pipeUpstream(upstream, push);
+        } else {
+          push({ error: 'NO_SECRET' });
         }
       } catch {
         try { push({ error: 'STREAM' }); } catch { /* controller 已关 */ }
@@ -68,6 +61,31 @@ async function story(request, env) {
   return new Response(stream, {
     headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' },
   });
+}
+
+// 上游 SSE → 应用层帧（文本增量 + 终幕/错误）
+async function pipeUpstream(upstream, push) {
+  if (!upstream || !upstream.ok || !upstream.body) {
+    push({ error: 'UPSTREAM' });
+    return;
+  }
+  const acc = makeUpstreamAccumulator();
+  const fwd = makeTextForwarder(t => push({ t }));
+  const reader = upstream.body.getReader();
+  const dec = new TextDecoder();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const delta = acc.push(dec.decode(value, { stream: true }));
+    if (delta) fwd(delta);
+  }
+  try {
+    const scene = sceneFromChunk(acc.full || '');
+    if (hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
+    else push({ scene });
+  } catch {
+    push({ error: 'PARSE' });
+  }
 }
 
 async function mockStory(push) {

@@ -43,6 +43,9 @@ const server = http.createServer(async (req, res) => {
           secret: process.env.ZHIHU_ACCESS_SECRET,
           mock: process.env.ZHIHU_MOCK === '1',
           model: process.env.ZHIHU_MODEL,
+          llmKey: process.env.LLM_API_KEY,
+          llmBase: process.env.LLM_BASE_URL,
+          llmModel: process.env.LLM_MODEL,
         });
         push({ scene });
       } catch (e) {
