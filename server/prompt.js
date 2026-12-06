@@ -35,13 +35,14 @@ export class SceneParseError extends Error {}
 // 从模型完整输出中解析 Scene；剥掉可能的 ```json 围栏与杂质
 export function sceneFromChunk(fullText) {
   const m = String(fullText).match(/\{[\s\S]*\}/);
+  if (!m) throw new SceneParseError('bad json');
   let scene;
   try {
-    scene = JSON.parse(m && m[0]);
+    scene = JSON.parse(m[0]);
   } catch {
     throw new SceneParseError('bad json');
   }
-  if (!scene.text || !Array.isArray(scene.options) || scene.options.length < 2) {
+  if (!scene || typeof scene !== 'object' || !scene.text || !Array.isArray(scene.options) || scene.options.length < 2) {
     throw new SceneParseError('bad shape');
   }
   // 规范化：补默认字段，防前端崩
