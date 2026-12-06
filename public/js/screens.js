@@ -1,9 +1,12 @@
-// 五屏 UI：捏人 / 专注 / 休息(爽文阅读器) / 结局 / 图鉴
+// 六屏 UI：捏人 / 天赋 / 专注 / 休息(爽文阅读器) / 结局 / 图鉴
 import { createPomodoro } from './timer.js';
-import { settleFocus, canAfford } from './economy.js';
-import { BACKGROUNDS } from './state.js';
+import { settleFocus, canAfford, checkRate, effectiveCost } from './economy.js';
+import { BACKGROUNDS, FOCUS_TIERS } from './state.js';
 import { BEAT_TITLES, parseUpvotes, ENDINGS } from './data.js';
 import { play } from './sfx.js';
+
+// 小卖部标价（main.js 的 buyItem 同表；刘看山之友天赋在此处打折展示）
+const SHOP_PRICES = { reroll: 15, snack: 10, exchange: 10, foreshadow: 25, dualopt: 30 };
 
 // 矢量图标（game-icons.net，CC BY 3.0）——注意用根绝对路径：CSS 里 url() 相对样式表解析
 export const icon = name => `<i class="icon" style="--i:url(/assets/icons/${name}.svg)"></i>`;
@@ -115,8 +118,37 @@ export function renderCreate(root, onStart, onGallery) {
     onStart({ name: form.name.trim(), gender: form.gender, backgroundId: form.bgId, attrs: { ...form.attrs } }));
 }
 
+// ---------- 天赋屏（开局三选一，人生重开式） ----------
+const RARITY_COLOR = { '灰': '#9aa4b2', '蓝': '#3b82f6', '紫': '#8b5cf6', '橙': '#f59e0b' };
+
+export function renderTalent(root, { game, cards, onPick, onReroll }) {
+  root.append(el(`
+    <div class="card">
+      <h1>🎴 开局天赋 · 三选一</h1>
+      <p class="muted">这一世的你，带着什么天赋重活一次？<br>重开世数越多，紫色/橙色越容易出；天赋会收进图鉴。</p>
+      <div class="row" id="t-cards" style="flex-wrap:wrap;gap:10px;align-items:stretch"></div>
+      <div class="row" style="justify-content:center;margin-top:12px">
+        ${(game.rerolls || 0) > 0 ? `<button class="btn-ghost btn-small" id="t-reroll">🎲 使用重抽券重抽（剩 ${game.rerolls} 张）</button>` : '<span class="muted">解锁新结局可获得重抽券</span>'}
+      </div>
+    </div>`));
+  const box = root.querySelector('#t-cards');
+  for (const t of cards) {
+    const got = game.talentCollection && game.talentCollection[t.id];
+    const c = el(`<div class="card" style="flex:1;min-width:150px;text-align:center;border-top:3px solid ${RARITY_COLOR[t.rarity] || '#9aa4b2'};cursor:pointer;margin:0">
+      <div style="font-size:40px">${t.emoji}</div>
+      <b>${t.name}</b> <span style="color:${RARITY_COLOR[t.rarity] || '#9aa4b2'};font-size:12px">${t.rarity}</span>
+      <div class="muted" style="font-size:13px;margin-top:6px">${t.desc}</div>
+      ${got ? '<div class="muted" style="font-size:11px;margin-top:4px">✓ 图鉴已收录</div>' : ''}
+    </div>`);
+    c.addEventListener('click', () => onPick(t));
+    box.append(c);
+  }
+  const rb = root.querySelector('#t-reroll');
+  if (rb) rb.addEventListener('click', onReroll);
+}
+
 // ---------- 专注屏 ----------
-export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
+export function renderFocus(root, { game, focusMin, onSettle, dev = false, settleOpts = {}, onConfig = () => {} }) {
   const hour = new Date().getHours();
   const slot = hour < 11 ? 'morning' : hour < 18 ? 'noon' : 'night';
   const R = 86, C = 2 * Math.PI * R;
@@ -130,13 +162,27 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
           <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
         <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
       </div>
-      <div class="live-res">${icon('inspiration')} +<b id="t-live">0</b> 灵感 <span class="muted" style="opacity:.8">（剧情货币·完番茄 +25）</span></div>
+      <div class="live-res">${icon('inspiration')} +<b id="t-live">0</b> 灵感 <span class="muted" style="opacity:.8">（剧情货币·完番茄结算）</span></div>
+      ${dev ? '' : `
+      <div class="row" style="justify-content:center;gap:6px;margin-top:8px" id="t-tiers"></div>
+      <div class="muted" style="text-align:center;font-size:12px">档位只改时长与完美结晶：25分钟+10 / 45分钟+18 / 90分钟+30</div>`}
       <div class="focus-tip muted">刘看山陪学中——灵感攒够了，休息时就能解锁更爽的剧情选项。切屏两次番茄作废哦</div>
       <div class="row" style="justify-content:center;gap:10px">
         <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
         ${dev ? '<button class="btn-ghost btn-small" id="t-skip">⚡ 跳过番茄（测试）</button>' : ''}
       </div>
     </div>`));
+
+  // 时长档（25/45/90）：切换即重开本番茄计时
+  if (!dev) {
+    const tierBox = root.querySelector('#t-tiers');
+    for (const t of FOCUS_TIERS) {
+      const b = el(`<button class="seg-btn">${t} 分钟</button>`);
+      b.classList.toggle('on', (game.prefFocusMin || 25) === t);
+      b.addEventListener('click', () => { if ((game.prefFocusMin || 25) !== t) { game.prefFocusMin = t; onConfig(); } });
+      tierBox.append(b);
+    }
+  }
 
   const ring = root.querySelector('.ring-fg');
   const remainEl = root.querySelector('#t-remain');
@@ -189,8 +235,9 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
     const result = settleFocus({
       minutes: forcedMinutes ?? s.elapsedMin, violations: s.violations, combo: game.combo,
       completed: reason === 'complete', lengthMin: focusMin,
+      ...settleOpts, // multCap（连胜体质）/ crystalBonus（铁人）
     });
-    showSettle(root, reason, result, () => onSettle({ result, reason }));
+    showSettle(root, reason, result, () => onSettle({ result, reason, tier: focusMin }));
   }
 
   // abort 的 UI 触发（createPomodoro 的事件流已覆盖 voided/complete；abort 单独轮询）
@@ -224,7 +271,7 @@ const STAGE_TEXT = {
   revise: '按审稿意见返工重写',
 };
 
-export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice, onSkipRest }) {
+export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice, onSkipRest, onBuy }) {
   const title = BEAT_TITLES[(game.beat - 1) % BEAT_TITLES.length];
   root.append(els(`
     <div class="card q-card">
@@ -239,11 +286,15 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       <div class="a-body" id="b-text"></div>
       <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
       <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.png" alt=""><span id="b-stage">刘看山正在奋笔疾书</span><i>…</i></div>
-      <div class="pill" id="b-kanshan" hidden></div>
+      <div class="row" style="gap:8px;justify-content:center">
+        <span class="pill" id="b-quality" hidden></span>
+        <span class="pill" id="b-kanshan" hidden></span>
+      </div>
       <div class="opts" id="b-opts"></div>
     </div>
-    <div class="row" style="justify-content:space-between;align-items:center">
+    <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
       <span class="muted">${icon('hourglass')} <span id="b-count"></span></span>
+      <button class="btn-ghost btn-small" id="b-shop">🏪 小卖部</button>
       <button class="btn-ghost btn-small" id="b-history">📖 前情回顾</button>
       <button class="btn-ghost btn-small" id="b-skip">跳过休息 ▸</button>
     </div>`));
@@ -255,6 +306,10 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
   const optsEl = root.querySelector('#b-opts');
   const upEl = root.querySelector('#b-up');
   const ksPill = root.querySelector('#b-kanshan');
+  const qPill = root.querySelector('#b-quality');
+
+  // 小卖部（结晶商店）：一次性道具，闭店即刷新余额显示
+  root.querySelector('#b-shop').addEventListener('click', () => openShop(root, game, onBuy));
 
   // 休息倒计时（到点软提醒，不打断阅读）
   let remain = breakMin * 60;
@@ -319,6 +374,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       textEl.textContent = scene.text; // 流式没显示过（异常路径）
     }
     if (scene.kanshan_comment) { ksPill.hidden = false; ksPill.textContent = `刘看山：${scene.kanshan_comment}`; }
+    if (scene.quality && scene.quality.total) { qPill.hidden = false; qPill.textContent = `✨ 责任编辑评分：${scene.quality.total} 分`; }
 
     // 赞同数滚动动画
     const target = parseUpvotes(scene.upvote_arc);
@@ -331,25 +387,31 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       if (p < 1) requestAnimationFrame(roll);
     })(t0);
 
-    // 选项卡
+    // 选项卡（检定显性化：难度 + 你的属性 → 成功率）
     scene.options.forEach((opt, i) => {
-      const ok = canAfford(game, opt.cost);
-      const cost = [];
-      if (opt.cost.inspiration) cost.push(`${icon('sparkles')}${opt.cost.inspiration}`);
+      const cost = effectiveCost(opt, game); // 社交牛人天赋：成本减半
+      const ok = canAfford(game, cost);
+      const rate = Math.round(checkRate(opt, game) * 100);
+      const costTxt = cost.inspiration ? `${icon('sparkles')}${cost.inspiration}` : '免费';
       const gains = Object.entries(opt.attr_delta || {}).map(([k, v]) => `${esc(k)}${v > 0 ? '+' : ''}${esc(v)}`).join(' ');
+      const checkTxt = opt.check
+        ? `${opt.check.attr}检定 难度${opt.check.difficulty} → <b>${rate}%</b>`
+        : `成功率 <b>${rate}%</b>`;
+      const kindTxt = opt.kind ? ` · ${esc(opt.kind)}` : '';
       const c = el(`<button class="opt-card" ${ok ? '' : 'disabled'}>
         <div class="opt-label">${i + 1}. ${esc(opt.label)}</div>
-        <div class="muted">${cost.join(' ') || '免费'}${gains ? ' · ' + gains : ''}</div>
+        <div class="muted">${costTxt}${kindTxt} · ${checkTxt}${gains ? ' · ' + gains : ''}</div>
         ${opt.impact ? `<div class="opt-impact">▸ ${esc(opt.impact)}</div>` : ''}
-        ${ok ? '' : `<div class="muted need">灵感不足（还差 ${opt.cost.inspiration - game.resources.inspiration}）——完成一个番茄 +25</div>`}</button>`);
+        ${ok ? '' : `<div class="muted need">灵感不足（还差 ${cost.inspiration - game.resources.inspiration}）——完成一个番茄可获得灵感</div>`}</button>`);
       c.addEventListener('click', () => onChoice(opt, scene));
       optsEl.append(c);
     });
 
     // 自定义行动（作家规范中的兜底选项）：玩家自由输入，剧情按背景合理变通
+    const customCost = (game.talent && game.talent.id === 'muse') ? 0 : 5;
     const custom = el(`<div class="opt-card">
       <div class="opt-label">✍️ 自定义行动</div>
-      <div class="muted">写下你想做的任何事——剧情会认真对待你的选择</div>
+      <div class="muted">${customCost ? `花费 ${icon('sparkles')}${customCost}，写下你想做的任何事` : '缪斯眷顾：免费自定义'}——剧情会认真对待你的选择</div>
       <div class="row" style="gap:8px;margin-top:10px">
         <input type="text" maxlength="40" placeholder="例如：把解法讲给林小满听" style="flex:1;padding:8px 10px;border:1px solid var(--line,#ccd6e4);border-radius:8px">
         <button class="btn btn-small" style="white-space:nowrap">提交 ▸</button>
@@ -358,7 +420,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
     const submitCustom = () => {
       const v = input.value.trim();
       if (!v) return toast('先写下你想做的事');
-      onChoice({ label: v, cost: { inspiration: 0, crystal: 0 }, attr_delta: {}, success_rate: 0.8, impact: '' }, scene);
+      onChoice({ label: v, cost: { inspiration: 0, crystal: 0 }, attr_delta: {}, success_rate: 0.8, impact: '' }, scene, true);
     };
     custom.querySelector('button').addEventListener('click', submitCustom);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') submitCustom(); });
@@ -372,14 +434,46 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
   return () => clearInterval(t1);
 }
 
+// ---------- 小卖部（结晶商店） ----------
+function openShop(root, game, onBuy) {
+  const price = id => ((game.talent && game.talent.id === 'friend') ? Math.ceil(SHOP_PRICES[id] * 0.8) : SHOP_PRICES[id]);
+  const mask = el(`<div class="modal-mask"><div class="card" style="max-width:420px;max-height:82vh;overflow:auto">
+    <h2>🏪 刘看山的小卖部</h2>
+    <div class="muted">${icon('crystal')} 结晶余额：${game.resources.crystal}（完美番茄可攒：25分钟+10 / 45分钟+18 / 90分钟+30）</div>
+    <div id="s-items" style="margin:10px 0"></div>
+    <input type="text" id="s-fore-input" maxlength="40" placeholder="伏笔笔专用：想让下一章埋什么伏笔？（购买伏笔笔时填写）" style="width:96%;padding:8px 10px;border:1px solid #ccd6e4;border-radius:8px">
+    <button class="btn" id="s-close" style="width:100%;margin-top:12px">关店 ▸</button></div></div>`);
+  const items = [
+    ['reroll', '🔄 命运重骰', '检定失败时自动使用：重掷一次且 +15%'],
+    ['snack', '🍬 看山零食', '心态 +1（即买即食）'],
+    ['exchange', '💡 灵感兑换', '结晶换 +15 灵感'],
+    ['foreshadow', '✒️ 伏笔笔', '你指定一条伏笔，下一章导演必须采纳'],
+    ['dualopt', '🎭 双选项', '下一章多 1 个免费选项'],
+  ];
+  const box = mask.querySelector('#s-items');
+  for (const [id, name, desc] of items) {
+    const row = el(`<div class="row" style="justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #eef1f5">
+      <div style="flex:1"><b>${name}</b><div class="muted" style="font-size:12px">${desc}</div></div>
+      <button class="btn btn-small" style="white-space:nowrap">${icon('crystal')}${price(id)}</button></div>`);
+    row.querySelector('button').addEventListener('click', () => {
+      onBuy(id, mask.querySelector('#s-fore-input').value);
+      mask.remove();
+    });
+    box.append(row);
+  }
+  mask.querySelector('#s-close').addEventListener('click', () => mask.remove());
+  root.append(mask);
+}
+
 // ---------- 结局屏 ----------
 export function renderEnding(root, { game, ending, onRestart, onGallery, onShare }) {
   const stats = [
     `${icon('tomato')} 专注番茄 ${game.pomos} 个`,
     `▲ 累计赞同 ${game.upvotes >= 100000 ? '10w+' : game.upvotes}`,
     `${icon('graduate')} 属性 智力${game.attrs['智力'] || 0} / 心态${game.attrs['心态'] || 0} / 人脉${game.attrs['人脉'] || 0}`,
-    `✨ 人生阅历 +${game.history.length}（下一世初始属性更强）`,
-  ];
+    game.qualityBest ? `✨ 单章最高编辑评分 ${game.qualityBest} 分${game.highlights ? ` · 90+名场面 ×${game.highlights}` : ''}` : '',
+    `🌟 人生阅历 +${game.history.length}（下一世初始属性更强）`,
+  ].filter(Boolean);
   root.append(el(`
     <div class="card ending-card">
       <div class="ending-hero">${ending.emoji}</div>

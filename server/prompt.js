@@ -17,6 +17,8 @@ export const DIRECTOR_SYSTEM = `你是高三校园互动小说的剧情导演。
 7. 允许主角遭遇合理挫折，但不能否定玩家已经付出的努力。
 8. 每个章节应至少推进主线、人物关系或能力成长中的一项。
 9. 章节结尾设置自然的悬念或下一阶段目标。
+10. 主角展现的学科能力必须与【学习记录】中的科目一致：没学过的科目不安排大型逆袭。
+11. 输入若给出【玩家指定伏笔】，必须采纳进本章规划（自然融入核心事件）。
 
 只输出剧情规划 JSON（不要围栏、不要解释），键固定如下，每个值不超过 60 字：
 {"core_event":"本章核心事件","main_conflict":"本章主要冲突","study_link":"学习行为与剧情的关联","ability_show":"主角能力体现","highlight":"本章爽点","relation_change":"人物关系变化","foreshadowing":"伏笔及悬念","next_direction":"下一章节可能的发展方向"}`;
@@ -157,10 +159,11 @@ VI. Quality Control Checklist and Self-Review
 - 禁止重复使用近期章节已经出现的核心冲突和反转方式。
 
 输出格式（严格遵守，不要围栏、不要解释、不要更改字段名）：
-{"title":"章节标题，12字以内","text":"本章正文1000~1300字，第一人称，段落间用\\n分隔","recap":"本章梗概≤40字","options":[{"label":"动词开头的具体行动","cost":{"inspiration":0},"attr_delta":{"智力":1},"success_rate":0.85,"impact":"≤15字，此选择如何改变下一章"},{"label":"...","cost":{"inspiration":0},"attr_delta":{},"success_rate":0.9,"impact":"..."}],"upvote_arc":"3 → 128","kanshan_comment":"刘看山吐槽≤15字"}
+{"title":"章节标题，12字以内","text":"本章正文1000~1300字，第一人称，段落间用\\n分隔","recap":"本章梗概≤40字","options":[{"label":"动词开头的具体行动","kind":"激进","cost":{"inspiration":0},"attr_delta":{"智力":1},"check":{"attr":"智力","difficulty":3},"impact":"≤15字，此选择如何改变下一章"},{"label":"...","kind":"稳健","cost":{"inspiration":0},"attr_delta":{},"check":{"attr":"心态","difficulty":2},"impact":"..."}],"upvote_arc":"3 → 128","kanshan_comment":"刘看山吐槽≤15字"}
 
 选项硬规则：
-- 恰好 2～3 个实质差异选项（如激进/稳健/取巧），每个都会真实改变下一章走向
+- 恰好 2～3 个实质差异选项（如激进/稳健/取巧），每个都会真实改变下一章走向；kind 标注路线类型（激进/稳健/取巧/社交/创造 任选其一）
+- 每个选项带 check：{"attr":"智力|心态|人脉","difficulty":1~5}，检定属性与难度须与行动逻辑相符；不输出 success_rate
 - 至多 1 个选项消耗灵感，数值 1～15；其余免费（cost 填 {"inspiration":0}）
 - attr_delta 的键只能是 智力/心态/人脉，值限 -2~2，只在与行动逻辑相符时才给
 - 不使用 crystal 字段；自定义行动选项由游戏客户端提供，无需输出
@@ -189,6 +192,7 @@ export const EDITOR_SYSTEM = `你是一名资深校园网络小说责任编辑�
 - 存在不适合未成年用户的内容。
 - 正文总字数不在 1000～1300 字范围内。
 - 段落碎片化：全文（含对白行）超过 14 段，或存在低于 60 字的纯叙述段。
+- 主角展现出与【学习记录】明显不符的学科能力（未学科目的大型逆袭）。
 
 审核通过条件：总分不低于 85 分，且每个评分维度不低于该维度满分的 70%，且不存在强制审核不通过事项。
 对于不合格内容，必须指出具体原文、存在的问题及明确的修改方向，禁止仅给出"增强爽感""优化文笔"等模糊建议。
@@ -215,12 +219,13 @@ const chainOf = (history = []) =>
 
 const attrsOf = (attrs = {}) => Object.entries(attrs).map(([k, v]) => `${k}${v}`).join('/') || '智力0/心态0/人脉0';
 
-// 导演输入：主角档案/学习记录/故事进度/人物关系/历史剧情/玩家选择（+可选热榜支线）
+// 导演输入：主角档案/学习记录/故事进度/人物关系/历史剧情/玩家选择（+伏笔/前世记忆/热榜支线等可选注入）
 export function buildDirectorMessages(ctx = {}) {
-  const { profile = {}, record = {}, beat = 1, history = [], hotlist } = ctx;
+  const { profile = {}, record = {}, beat = 1, history = [], hotlist, flags = [], prevLifeMemo, userForeshadow, userTitle, talentId } = ctx;
   const beatGoal = BEATS[(beat - 1) % BEATS.length];
   const days = Math.max(3, 90 - (beat - 1) * 9);
   const focusMin = (record.pomos || 0) * 25;
+  const flagList = (flags || []).slice(0, 5).map((f, i) => `${i + 1}.（挂起于第${f.sinceBeat}章）${f.text}`).join('\n');
 
   return [
     { role: 'system', content: DIRECTOR_SYSTEM },
@@ -228,11 +233,16 @@ export function buildDirectorMessages(ctx = {}) {
       role: 'user',
       content:
         `【主角档案】${profile.name || '匿名'}（${profile.background || '普通高三生'}），当前属性 ${attrsOf(profile.attrs)}。\n` +
-        `【学习记录】现实中已专注 ${record.pomos || 0} 个番茄（约 ${focusMin} 分钟），当前连击 x${record.combo || 0}，攒下灵感 ${record.inspiration || 0} 点。主角的成长幅度必须与这份真实投入相称。\n` +
+        `【学习记录】现实中已专注 ${record.pomos || 0} 个番茄（约 ${focusMin} 分钟），当前连击 x${record.combo || 0}，攒下灵感 ${record.inspiration || 0} 点${record.subject ? `，主攻科目「${record.subject}」（累计 ${record.subjectMinutes || 0} 分钟）` : ''}。主角的成长幅度与学科能力必须与这份真实投入相称。\n` +
         `【故事进度】全书共 10 章，当前写第 ${beat} 章；剧情内距离高考约 ${days} 天。参考弧线（可自由调整）：「${beatGoal}」。\n` +
         `【人物关系】${CAST}\n` +
         `【历史剧情】\n${chainOf(history) || '（这是第 1 章，故事刚刚开始）'}\n` +
         `【玩家选择】${history.length ? `上一章玩家选择了「${history[history.length - 1].choice}」` : '（尚无选择）'}\n` +
+        (flagList ? `\n【未回收伏笔】（优先自然回收最早的一条；可埋新伏笔）\n${flagList}\n` : '') +
+        (prevLifeMemo ? `【前世记忆】主角偶尔梦到上辈子的片段（可自然呼应，不必强行）：${prevLifeMemo}\n` : '') +
+        (userForeshadow ? `【玩家指定伏笔】本章必须采纳：「${userForeshadow}」\n` : '') +
+        (userTitle ? `【玩家指定标题】本章章节标题必须使用：「${userTitle}」\n` : '') +
+        (talentId === 'reborn' && beat === 5 ? `【天赋支线】「重生者记忆」：本章安排一段前世记忆的闪回，作为隐藏支线入口。\n` : '') +
         (hotlist
           ? `【热榜支线】真实热榜话题：${hotlist.title}（${(hotlist.summary || '').slice(0, 60)}）。可安排主角课间刷到并写下高赞回答，获得意外声望。\n`
           : '') +
@@ -241,9 +251,9 @@ export function buildDirectorMessages(ctx = {}) {
   ];
 }
 
-// 作家输入：剧情规划 + 一致性摘要链（+ 可选审稿意见返工）
+// 作家输入：剧情规划 + 一致性摘要链（+ 可选审稿意见返工 / 双选项道具）
 export function buildNovelistMessages(ctx = {}, framework = {}, issues = null) {
-  const { profile = {}, beat = 1, history = [] } = ctx;
+  const { profile = {}, beat = 1, history = [], extraOption } = ctx;
   return [
     { role: 'system', content: NOVELIST_SYSTEM },
     {
@@ -252,6 +262,7 @@ export function buildNovelistMessages(ctx = {}, framework = {}, issues = null) {
         `【剧情规划】（导演已定，照此执行）\n${JSON.stringify(framework)}\n\n` +
         `【主角与进度】${profile.name || '匿名'}（${profile.background || '普通高三生'}），属性 ${attrsOf(profile.attrs)}，当前第 ${beat}/10 章。\n` +
         `【前情摘要链】（一致性硬约束）\n${chainOf(history) || '（这是第 1 章，故事刚刚开始）'}\n` +
+        (extraOption ? `\n【双选项道具】本章输出恰好 4 个选项（玩家使用了「双选项」）。\n` : '') +
         (issues && issues.length
           ? `\n【责任编辑审稿意见——上一稿被毙，逐条修改】\n${issues.map((it, i) =>
               `${i + 1}. 原文「${it.quote}」问题：${it.problem} → 修改方向：${it.direction}`).join('\n')}\n`
@@ -262,9 +273,9 @@ export function buildNovelistMessages(ctx = {}, framework = {}, issues = null) {
   ];
 }
 
-// 编辑输入：待审章节 + 一致性核对基准
+// 编辑输入：待审章节 + 一致性核对基准（含学习记录用于学科一致性核查）
 export function buildEditorMessages(ctx = {}, scene = {}) {
-  const { beat = 1, history = [] } = ctx;
+  const { beat = 1, history = [], record = {} } = ctx;
   return [
     { role: 'system', content: EDITOR_SYSTEM },
     {
@@ -272,6 +283,7 @@ export function buildEditorMessages(ctx = {}, scene = {}) {
       content:
         `【待审章节】（第 ${beat}/10 章）\n${JSON.stringify(scene)}\n\n` +
         `【前情摘要链】（一致性核对基准）\n${chainOf(history) || '（这是第 1 章）'}\n` +
+        `【学习记录】现实中已专注 ${record.pomos || 0} 个番茄${record.subject ? `，主攻科目「${record.subject}」（累计 ${record.subjectMinutes || 0} 分钟）` : ''}。\n` +
         `请按评分标准审核，输出裁决 JSON。`,
     },
   ];
@@ -321,13 +333,26 @@ export function defragmentParas(text, { maxParas = 14, minLen = 60 } = {}) {
 export function normalizeScene(scene) {
   scene.title = String(scene.title || '').slice(0, 50);
   scene.text = defragmentParas(scene.text);
-  scene.options = scene.options.map(o => ({
-    label: String(o.label || '继续'),
-    cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
-    attr_delta: o.attr_delta || {},
-    success_rate: Math.min(1, Math.max(0.1, Number(o.success_rate) || 0.8)),
-    impact: String(o.impact || '').slice(0, 30),
-  }));
+  scene.options = scene.options.map(o => {
+    const ck = o.check && o.check.attr ? {
+      attr: ['智力', '心态', '人脉'].includes(o.check.attr) ? o.check.attr : '智力',
+      difficulty: Math.min(5, Math.max(1, Number(o.check.difficulty) || 3)),
+    } : null;
+    return {
+      label: String(o.label || '继续'),
+      cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
+      check: ck,
+      kind: ['激进', '稳健', '取巧', '社交', '创造'].includes(o.kind) ? o.kind : null,
+      attr_delta: o.attr_delta || {},
+      success_rate: ck
+        ? Math.min(0.95, Math.max(0.15, 0.95 - ck.difficulty * 0.12))
+        : Math.min(1, Math.max(0.1, Number(o.success_rate) || 0.8)),
+      impact: String(o.impact || '').slice(0, 30),
+    };
+  });
+  scene.quality = scene.quality && Number.isFinite(Number(scene.quality.total))
+    ? { total: Math.round(Number(scene.quality.total)) } : null;
+  scene.foreshadowing = String(scene.foreshadowing || '').slice(0, 80);
   scene.recap = String(scene.recap || scene.text.slice(0, 50)).slice(0, 60);
   scene.upvote_arc = String(scene.upvote_arc || '3 → 128');
   scene.kanshan_comment = String(scene.kanshan_comment || '').slice(0, 30);
@@ -340,9 +365,9 @@ export const MOCK_SCENE_TEXT = JSON.stringify({
   text: '再次睁开眼，黑板上写着距离高考 90 天。我盯着桌上的《五年高考三年模拟》，忽然笑出了声——上一世我把它当枕头睡了大半年。班主任王老师念到我的名字，全班哄笑：倒数第三。"就你这样还坐第一排？"赵天宇在后排头也不抬，"有些人天生不是学习的料。"我没说话，把书翻到第一页。同桌林小满偷偷递来纸条：你最近怪怪的，好像换了个人？我在纸条背面写下三个字：看月考。放学后，赵天宇堵在门口："听说你要进年级前十？赌一千块，你敢签吗？"我接过挑战书，签下名字。晚自习结束，我的第一份错题本整理完毕，扉页写着：距离月考 30 天，距离逆袭，只差每一个今天。',
   recap: '重生开局垫底遭轻视，立下月考赌约，错题本开工',
   options: [
-    { label: '三十天刷完两本五三，正面硬刚赌约', cost: { inspiration: 0 }, attr_delta: { '智力': 1, '心态': -1 }, success_rate: 0.8, impact: '月考冲进前十，赵天宇当众道歉' },
-    { label: '稳扎稳打整理错题本，留力后半程', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, success_rate: 0.9, impact: '月考小胜，赌约升级' },
-    { label: '拉林小满组学习小组，情报战取巧', cost: { inspiration: 10 }, attr_delta: { '人脉': 1, '智力': 1 }, success_rate: 0.75, impact: '发现赵天宇的软肋，友情线开启' },
+    { label: '三十天刷完两本五三，正面硬刚赌约', kind: '激进', cost: { inspiration: 0 }, attr_delta: { '智力': 1, '心态': -1 }, check: { attr: '智力', difficulty: 3 }, impact: '月考冲进前十，赵天宇当众道歉' },
+    { label: '稳扎稳打整理错题本，留力后半程', kind: '稳健', cost: { inspiration: 0 }, attr_delta: { '心态': 1 }, check: { attr: '心态', difficulty: 2 }, impact: '月考小胜，赌约升级' },
+    { label: '拉林小满组学习小组，情报战取巧', kind: '取巧', cost: { inspiration: 10 }, attr_delta: { '人脉': 1, '智力': 1 }, check: { attr: '人脉', difficulty: 3 }, impact: '发现赵天宇的软肋，友情线开启' },
   ],
   upvote_arc: '3 → 1024',
   kanshan_comment: '错题本扉页这句，我先赞为敬',

@@ -144,11 +144,13 @@ const coded = code => Object.assign(new Error(code), { code });
 // → ③ 编辑评分；不过关带意见返工一次（返工前通知客户端清屏重写）。
 // 两轮仍未达线但无强制问题时放行最后一稿，避免阻塞游戏；强制问题 → 抛 EDITOR 走兜底。
 export async function runStoryPipeline({ ctx, config, emitText, words = [], onStage = () => {}, onReset = () => {}, fetchImpl = fetch }) {
-  const call = async (messages, { stream = false, maxTokens = 3000 } = {}) => {
+  const call = async (messages, { stream = false, maxTokens = 3000, effort = null } = {}) => {
+    const body = { model: config.model, messages, stream, max_tokens: maxTokens };
+    if (effort) body.reasoning_effort = effort; // V4.1 flash 支持档位：JSON 类任务用 low 防思维链吃光 max_tokens
     const r = await fetchImpl(`${config.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, messages, stream, max_tokens: maxTokens }),
+      body: JSON.stringify(body),
     }).catch(() => null);
     if (!r || !r.body) throw coded('UPSTREAM');
     if (r.status === 429) throw coded('QUOTA'); // DeepSeek 限流/欠费
@@ -156,9 +158,15 @@ export async function runStoryPipeline({ ctx, config, emitText, words = [], onSt
     return r;
   };
 
+  // 非流式响应：从 chat completion 外壳里取 message.content，再宽松解析 JSON
+  const chatContent = async r => {
+    const d = await r.json().catch(() => null);
+    return (d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '';
+  };
+
   onStage('director');
-  const dResp = await call(buildDirectorMessages(ctx), { maxTokens: 2000 });
-  const framework = parseLooseJson(await dResp.text());
+  const dResp = await call(buildDirectorMessages(ctx), { maxTokens: 3000, effort: 'low' });
+  const framework = parseLooseJson(await chatContent(dResp));
 
   let lastScene = null;
   let issues = null;
@@ -168,18 +176,27 @@ export async function runStoryPipeline({ ctx, config, emitText, words = [], onSt
     const scene = await writeScene(call, ctx, framework, issues, emitText, words);
     lastScene = scene;
     onStage('editor');
-    const eResp = await call(buildEditorMessages(ctx, scene), { maxTokens: 1500 });
+    const eResp = await call(buildEditorMessages(ctx, scene), { maxTokens: 3000, effort: 'low' }); // low 档防思维链吃光 max_tokens 致裁决截断
     let verdict;
     try {
-      verdict = parseLooseJson(await eResp.text());
+      verdict = parseLooseJson(await chatContent(eResp));
     } catch {
-      return scene; // 裁决不可解析 → 放行，不阻塞游戏
+      verdict = null; // 裁决不可解析 → 放行，不阻塞游戏
     }
-    if (verdict.pass) return scene;
+    attachMeta(scene, framework, verdict);
+    if (!verdict || verdict.pass) return scene;
     issues = (verdict.issues || []).slice(0, 5);
     if (attempt === 2 && (verdict.forced_fail || []).length) throw coded('EDITOR');
   }
   return lastScene;
+}
+
+// 把编辑评分（玩家可见的章节质量）与导演伏笔挂到 scene 上随帧下发
+function attachMeta(scene, framework, verdict) {
+  scene.quality = verdict && Number.isFinite(Number(verdict.total))
+    ? { total: Math.round(Number(verdict.total)), dims: verdict.dims || null }
+    : null;
+  scene.foreshadowing = String((framework && framework.foreshadowing) || '').slice(0, 80);
 }
 
 async function writeScene(call, ctx, framework, issues, emitText, words) {
