@@ -73,6 +73,43 @@ export const FALLBACK_SCENES = [
   },
 ];
 
+// 天赋池（人生重开模拟器式三选一；稀有度权重 灰45/蓝35/紫15/橙5，重开世数越多高稀有权重越高）
+export const TALENTS = [
+  { id: 'friend',    name: '刘看山之友',   emoji: '🤝', rarity: '灰', desc: '小卖部所有道具 8 折' },
+  { id: 'iron',      name: '铁人',         emoji: '🦾', rarity: '灰', desc: '完美番茄额外 +5 结晶' },
+  { id: 'reader',    name: '课外书虫',     emoji: '📚', rarity: '灰', desc: '每读完一章 +2 灵感' },
+  { id: 'eidetic',   name: '过目不忘',     emoji: '🧠', rarity: '蓝', desc: '智力检定成功率 +10%' },
+  { id: 'timemaster',name: '时间管理大师', emoji: '⏰', rarity: '蓝', desc: '番茄时长 25→20 分钟（结算强度不变）' },
+  { id: 'social',    name: '社交牛人',     emoji: '🗣️', rarity: '蓝', desc: '消耗灵感的选项成本减半' },
+  { id: 'flow',      name: '心流',         emoji: '🌊', rarity: '蓝', desc: '完整番茄额外 +3 灵感' },
+  { id: 'desperate', name: '破釜沉舟',     emoji: '🔥', rarity: '紫', desc: '心态 ≤2 时所有检定 +15%' },
+  { id: 'fire',      name: '连胜体质',     emoji: '⚡', rarity: '紫', desc: '连击乘数上限 1.5 → 1.8' },
+  { id: 'reviewer',  name: '复盘大师',     emoji: '📓', rarity: '紫', desc: '检定未通过时 +3 灵感安慰' },
+  { id: 'reborn',    name: '重生者记忆',   emoji: '🌀', rarity: '橙', desc: '第 5 章解锁「前世记忆」隐藏支线' },
+  { id: 'muse',      name: '缪斯眷顾',     emoji: '✍️', rarity: '橙', desc: '自定义行动免费，且成功时随机属性 +1' },
+];
+
+const RARITY_WEIGHT = { '灰': 45, '蓝': 35, '紫': 15, '橙': 5 };
+
+// 抽 n 张不重复天赋（runs 用于重开扩池：高稀有权重提升）
+export function drawTalents(runs = 0, n = 3) {
+  const pool = TALENTS.map(t => ({
+    t,
+    w: RARITY_WEIGHT[t.rarity] * ((t.rarity === '紫' || t.rarity === '橙') && runs >= 2 ? 1.5 : 1),
+  }));
+  const picked = [];
+  while (picked.length < Math.min(n, TALENTS.length)) {
+    const total = pool.filter(p => !picked.includes(p)).reduce((s, p) => s + p.w, 0);
+    let r = Math.random() * total;
+    for (const p of pool) {
+      if (picked.includes(p)) continue;
+      r -= p.w;
+      if (r <= 0) { picked.push(p); break; }
+    }
+  }
+  return picked.map(p => p.t);
+}
+
 // 基础敏感词表（内容安全二道过滤，命中整幕换兜底）
 // 注意精确到词，避免误杀高三正常词汇（裸考/枪手/押题等）
 export const SENSITIVE_WORDS = [
@@ -93,13 +130,28 @@ export function parseScene(fullText) {
   if (!scene || typeof scene !== 'object' || !scene.text || !Array.isArray(scene.options) || scene.options.length < 2) {
     throw new Error('bad shape');
   }
-  scene.options = scene.options.map(o => ({
-    label: String(o.label || '继续'),
-    cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
-    attr_delta: o.attr_delta || {},
-    success_rate: Math.min(1, Math.max(0.1, Number(o.success_rate) || 0.8)),
-    impact: String(o.impact || '').slice(0, 30),
-  }));
+  scene.title = String(scene.title || '').slice(0, 50);
+  scene.options = scene.options.map(o => {
+    const ck = o.check && o.check.attr ? {
+      attr: ['智力', '心态', '人脉'].includes(o.check.attr) ? o.check.attr : '智力',
+      difficulty: Math.min(5, Math.max(1, Number(o.check.difficulty) || 3)),
+    } : null;
+    return {
+      label: String(o.label || '继续'),
+      cost: { inspiration: Math.min(20, Math.max(0, Number(o.cost?.inspiration) || 0)), crystal: 0 },
+      check: ck,
+      kind: ['激进', '稳健', '取巧', '社交', '创造'].includes(o.kind) ? o.kind : null,
+      attr_delta: o.attr_delta || {},
+      // 无 check 的旧格式走原 success_rate；有 check 的给个不含属性的基础率（客户端 checkRate 会按玩家属性重算）
+      success_rate: ck
+        ? Math.min(0.95, Math.max(0.15, 0.95 - ck.difficulty * 0.12))
+        : Math.min(1, Math.max(0.1, Number(o.success_rate) || 0.8)),
+      impact: String(o.impact || '').slice(0, 30),
+    };
+  });
+  scene.quality = scene.quality && Number.isFinite(Number(scene.quality.total))
+    ? { total: Math.round(Number(scene.quality.total)) } : null;
+  scene.foreshadowing = String(scene.foreshadowing || '').slice(0, 80);
   scene.recap = String(scene.recap || scene.text.slice(0, 50)).slice(0, 60);
   scene.upvote_arc = String(scene.upvote_arc || '3 → 128');
   scene.kanshan_comment = String(scene.kanshan_comment || '').slice(0, 30);
@@ -116,17 +168,23 @@ export function parseUpvotes(arc = '') {
   return Math.round(n);
 }
 
-// 结局定义（策划案 §3.1，5 结局）
+// 结局定义（策划案 §3.1 + 行为驱动改造）
 export const ENDINGS = [
   { id: 'qingbei', name: '清北上岸', emoji: '🏆', desc: '综合实力登顶，录取通知书闪着光', hint: '综合分 ≥ 12' },
   { id: 'yiben',   name: '普通一本也精彩', emoji: '🎓', desc: '逆袭成功，人生不止一种答案', hint: '综合分 ≥ 8' },
   { id: 'fudu',    name: '复读再战', emoji: '📖', desc: '差一步到位，但你知道怎么赢', hint: '综合分 < 8' },
   { id: 'emo',     name: 'emo 退场', emoji: '🌫️', desc: '心态归零——休息一下吧，别硬撑', hint: '心态 ≤ 0 时触发' },
-  { id: 'hidden',  name: '不高考，去写爽文', emoji: '✍️', desc: '你写的高赞回答被出版社看中，成为百万赞大V', hint: '累计赞同 ≥ 10w 隐藏结局' },
+  { id: 'hidden',  name: '不高考，去写爽文', emoji: '✍️', desc: '你写的高赞回答被出版社看中，成为百万赞大V', hint: '真实专注 ≥15 番茄 + 自定义行动 ≥3 次 + ≥3 种不同路线' },
 ];
 
+// 隐藏结局改为玩家行为驱动（不再依赖模型 upvote_arc 文案）
+export function meetsHidden(state) {
+  return (state.pomos || 0) >= 15
+    && (state.customActions || 0) >= 3
+    && ((state.choiceKinds || []).length >= 3 || (state.customActions || 0) >= 5);
+}
+
 export function judgeEnding(state) {
-  if (state.upvotes >= 100000) return ENDINGS.find(e => e.id === 'hidden');
   if ((state.attrs['心态'] || 0) <= 0) return ENDINGS.find(e => e.id === 'emo');
   const score = (state.attrs['智力'] || 0) + (state.attrs['心态'] || 0) + (state.attrs['人脉'] || 0) + Math.floor(state.pomos / 4);
   if (score >= 12) return ENDINGS.find(e => e.id === 'qingbei');

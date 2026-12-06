@@ -2,9 +2,9 @@
 // 返回 {status, headers, body}（字符串）；SSE 路由返回特殊标记 {sse: true, ...} 由各端自行流式化
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
-import { hitsSensitive } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, authHeaders, ZHIHU_BASE } from '../worker/share.js';
+import { sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
+import { SENSITIVE_WORDS } from '../public/js/data.js';
+import { makeRateLimiter, runStoryPipeline, authHeaders, ZHIHU_BASE } from '../worker/share.js';
 
 // 本地 Node 从仓库根运行；CloudBase 云函数从函数根运行（public/ 打包在函数根）
 const PUBLIC = path.join(process.cwd(), 'public');
@@ -23,6 +23,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.md': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
 };
 
 export function json(obj, status = 200) {
@@ -30,7 +31,8 @@ export function json(obj, status = 200) {
 }
 
 function serveStatic(pathname) {
-  let p = decodeURIComponent(pathname);
+  let p;
+  try { p = decodeURIComponent(pathname); } catch { return json({ error: 'bad path' }, 400); }
   if (p === '/') p = '/index.html';
   const file = path.normalize(path.join(PUBLIC, p));
   if (!file.startsWith(PUBLIC)) return json({ error: 'forbidden' }, 403);
@@ -46,9 +48,10 @@ function serveStatic(pathname) {
   }
 }
 
-// 剧情生成核心：emit(t) 推增量文本；返回最终 {scene} 或抛错
-// 主引擎 = OpenAI 兼容接口（DeepSeek 等，env LLM_*）；无 LLM key 时回落知乎直答（env ZHIHU_ACCESS_SECRET）
-export async function generateStory(ctx, emit, { secret, mock, model, llmKey, llmBase, llmModel }) {
+// 剧情生成核心（v3：DeepSeek 三段式「导演→作家→编辑」）
+// emit(t) 推增量正文；onEvent(o) 推阶段事件（{stage:'director|writer|editor|revise'} / {reset:1}）
+// 返回最终 scene 或抛 coded 错误（NO_SECRET/UPSTREAM/QUOTA/SENSITIVE/PARSE/EDITOR）
+export async function generateStory(ctx, emit, { config, mock, words = SENSITIVE_WORDS, onEvent = () => {} }) {
   if (mock) {
     const scene = sceneFromChunk(MOCK_SCENE_TEXT);
     for (let i = 0; i < scene.text.length; i += 24) {
@@ -57,49 +60,22 @@ export async function generateStory(ctx, emit, { secret, mock, model, llmKey, ll
     }
     return scene;
   }
-
-  let upstream;
-  if (llmKey) {
-    // OpenAI 兼容主引擎（DeepSeek）：Bearer 鉴权 + JSON 模式保证输出合法 JSON
-    upstream = await fetch(`${(llmBase || 'https://api.deepseek.com').replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${llmKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: llmModel || 'deepseek-chat',
-        messages: buildMessages(ctx),
-        stream: true,
-        response_format: { type: 'json_object' },
-      }),
-    }).catch(() => null);
-  } else if (secret) {
-    // 回落：知乎直答（官方开放能力）
-    upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
-      method: 'POST',
-      headers: authHeaders(secret, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ model: model || 'zhida-agent', messages: buildMessages(ctx), stream: true }),
-    }).catch(() => null);
-  } else {
-    throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
-  }
-  if (!upstream || !upstream.ok || !upstream.body) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
-
-  const acc = makeUpstreamAccumulator();
-  const fwd = makeTextForwarder(emit);
-  const reader = upstream.body.getReader();
-  const dec = new TextDecoder();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const delta = acc.push(dec.decode(value, { stream: true }));
-    if (delta) fwd(delta);
-  }
-  const scene = sceneFromChunk(acc.full || '');
-  if (hitsSensitive(scene.text)) throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
-  return scene;
+  if (!config?.apiKey) throw Object.assign(new Error('NO_SECRET'), { code: 'NO_SECRET' });
+  return runStoryPipeline({
+    ctx, config, emitText: emit, words,
+    onStage: s => onEvent({ stage: s }),
+    onReset: () => onEvent({ reset: 1 }),
+  });
 }
 
+// 热榜模块级缓存 1 小时（额度 100 次/天；与 worker/index.js 同策略）。
+// 空结果不进缓存（防鉴权失败被缓存住）；按 secret 隔离（换密钥不吃旧账号的缓存）
+let hotCache = { at: 0, secret: null, items: [] };
 export async function getHotlist(secret) {
   if (!secret) return { items: [] };
+  if (secret === hotCache.secret && Date.now() - hotCache.at < 3600_000 && hotCache.items.length) {
+    return { items: hotCache.items };
+  }
   try {
     const r = await fetch(`${ZHIHU_BASE}/api/v1/content/hot_list`, { headers: authHeaders(secret) });
     if (!r.ok) return { items: [] };
@@ -107,13 +83,15 @@ export async function getHotlist(secret) {
     const items = (d?.Data?.Items || d?.Items || []).map(i => ({
       title: i.Title, url: i.Url, summary: i.Summary || '',
     }));
+    if (items.length) hotCache = { at: Date.now(), secret, items };
     return { items };
   } catch {
     return { items: [] };
   }
 }
 
-// 路由入口：req = {method, pathname, bodyString}
+// 路由入口：req = {method, pathname, bodyString, client?}（client 为可选的客户端标识，用于限流分桶）
+let allowStory = null; // 延迟初始化，读 env 中的限流配置
 export async function route(req, env = process.env) {
   // 网关剥前缀别名：/story ↔ /api/story、/hotlist ↔ /api/hotlist
   const pathname = req.pathname.replace(/^\/(story|hotlist)$/, '/api/$1');
@@ -121,10 +99,20 @@ export async function route(req, env = process.env) {
   if (req.method === 'GET' && req.pathname === '/favicon.ico') {
     return { status: 302, headers: { Location: '/assets/kanshan/kanshan-1.jpg' }, body: '' };
   }
+  if (req.method === 'GET' && req.pathname === '/api/dev') {
+    // dev 模式总开关（?dev=1 需服务端 ALLOW_DEV_UI=1 才生效，默认关，防生产后门）
+    return json({ allowed: env.ALLOW_DEV_UI === '1' });
+  }
   if (req.method === 'GET' && req.pathname === '/api/hotlist') {
     return json(await getHotlist(env.ZHIHU_ACCESS_SECRET));
   }
   if (req.method === 'POST' && req.pathname === '/api/story') {
+    // 限流（Issue #3）：非 mock 模式按客户端滑动窗口放行，防脚本刷爆直答额度；
+    // 云函数端无稳定客户端标识时退化为全局桶。超限 429 JSON，客户端走既有兜底剧情。
+    if (env.ZHIHU_MOCK !== '1') {
+      allowStory ||= makeRateLimiter({ windowMs: 60_000, max: Number(env.STORY_RATE_PER_MIN) || 10 });
+      if (!allowStory(req.client || '_')) return json({ error: 'RATE_LIMIT' }, 429);
+    }
     let ctx;
     try { ctx = JSON.parse(req.bodyString || '{}'); } catch { return json({ error: 'BAD_BODY' }, 400); }
     return { sse: true, ctx };

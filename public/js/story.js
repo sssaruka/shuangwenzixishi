@@ -1,9 +1,9 @@
-// 剧情拉取：消费应用层 SSE（{"t":增量} → {"scene":整幕}），失败/超时/敏感 → 兜底幕
+// 剧情拉取：消费应用层 SSE（{t:增量} → {stage:阶段} → {reset:清屏} → {scene:整幕}），失败/超时/敏感 → 兜底幕
 import { parseScene, hitsSensitive, FALLBACK_SCENES } from './data.js';
 
-const TIMEOUT_MS = 60_000; // zhida-agent 生成较慢，放宽
+const TIMEOUT_MS = 180_000; // 三段式（导演→作家→编辑，可能返工一次）最多 4 次模型调用
 
-export async function fetchScene(ctx, { onDelta } = {}) {
+export async function fetchScene(ctx, { onDelta, onStage, onReset } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
@@ -35,6 +35,8 @@ export async function fetchScene(ctx, { onDelta } = {}) {
         try {
           const j = JSON.parse(payload);
           if (j.t && onDelta) onDelta(j.t);
+          if (j.stage && onStage) onStage(j.stage);
+          if (j.reset) onReset?.();
           if (j.scene) scene = j.scene;
           if (j.error) throw new Error(j.error);
         } catch (e) {
@@ -55,6 +57,7 @@ export async function fetchScene(ctx, { onDelta } = {}) {
 }
 
 function normalize(scene) {
+  scene.title = String(scene.title || '').slice(0, 50);
   scene.options = (scene.options || []).map(o => ({
     label: String(o.label || '继续'),
     cost: { inspiration: Number(o.cost?.inspiration) || 0, crystal: Number(o.cost?.crystal) || 0 },

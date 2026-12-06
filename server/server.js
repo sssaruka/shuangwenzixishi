@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { route, generateStory } from './router.js';
+import { deepseekConfig } from '../worker/share.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,18 +35,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     const bodyString = req.method === 'POST' ? await readBody(req) : '';
-    const r = await route({ method: req.method, pathname: url.pathname, bodyString });
+    const r = await route({ method: req.method, pathname: url.pathname, bodyString, client: req.socket?.remoteAddress });
     if (r.sse) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
       const push = obj => res.write(`data: ${JSON.stringify(obj)}\n\n`);
       try {
         const scene = await generateStory(r.ctx, t => push({ t }), {
-          secret: process.env.ZHIHU_ACCESS_SECRET,
+          config: deepseekConfig(process.env),
           mock: process.env.ZHIHU_MOCK === '1',
-          model: process.env.ZHIHU_MODEL,
-          llmKey: process.env.LLM_API_KEY,
-          llmBase: process.env.LLM_BASE_URL,
-          llmModel: process.env.LLM_MODEL,
+          onEvent: push, // {stage}/{reset} 阶段事件直通 SSE
         });
         push({ scene });
       } catch (e) {

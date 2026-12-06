@@ -7,10 +7,13 @@
 ## 玩法循环
 
 ```
-捏人(姓名/性别/背景/属性) → 【专注 25 分钟：锁剧情，攒灵感】 → 【休息 5 分钟：AI 流式生成一幕知乎体爽文】 → 选项影响下一幕 → 10 幕 → 多结局 → 人生重开
+捏人(姓名/性别/背景/属性) → 🎴 开局天赋三选一 → 【专注番茄：锁剧情，攒灵感/结晶】 → 【休息 5 分钟：AI 三段式生成一幕爽文】 → 属性检定选项影响下一幕 → 10 幕 → 多结局 → 人生重开（天赋扩池）
 ```
 
-- **灵感** = 剧情货币：专注番茄产出（+25/个），解锁爽文里的关键选择
+- **灵感** = 剧情货币：专注番茄产出，解锁爽文里的关键选择；**结晶** = 强化货币：完美番茄产出（按时长档 25/45/90 分钟 +10/+18/+30），在小卖部买命运重骰/看山零食/灵感兑换/伏笔笔/双选项
+- **属性检定显性化**：每个选项标注「智力检定 难度3 → 你的属性换算成功率」，专注学习直接决定剧情里解题的把握
+- **开局天赋三选一**（人生重开式）：12 张带稀有度的天赋（过目不忘/时间管理大师/缪斯眷顾…），重开扩池+图鉴收集
+- **伏笔链**：导演每章埋的伏笔会回灌给后续章节，剧情连贯性闭环；**章节评分**：责任编辑的 100 分制评分直接展示（90+ 收集为名场面）
 - 固定角色班底（宿敌赵天宇/班主任王老师/同桌林小满/妈妈），剧情摘要链保证幕间连贯
 - 热榜支线：调官方热榜接口，把当天真实知乎问题织进剧情
 - 防作弊：切屏两次番茄作废（Forest 式）
@@ -20,13 +23,13 @@
 ```bash
 npm install
 
-# 配置密钥（找队长要 ZHIHU_ACCESS_SECRET）
+# 配置密钥（剧情生成用 DEEPSEEK_API_KEY；热榜支线用 ZHIHU_ACCESS_SECRET，可选）
 cp .env.example .env   # 填入真实值
 
 npm run dev            # http://localhost:8080
 ```
 
-- 开发调试用 `http://localhost:8080/?dev=1`：番茄缩为 1 分钟 + 出现「⚡跳过番茄（测试）」按钮（按满额 25 灵感结算）
+- 开发调试用 `http://localhost:8080/?dev=1`（需 `.env` 设 `ALLOW_DEV_UI=1`，服务端默认关闭防生产后门）：番茄缩为 1 分钟 + 出现「⚡跳过番茄（测试）」按钮（按满额 25 灵感结算）
 - 无 Secret 也能跑：`.env` 里 `ZHIHU_MOCK=1` 走内置 mock 剧情（不耗直答额度）
 
 ## 常用命令
@@ -52,22 +55,33 @@ public/            前端静态站（零构建、零 CDN 依赖的 ES Modules）
   js/story.js      SSE 剧情拉取 + 兜底切换
   js/data.js       节拍表/兜底剧情/敏感词/结局判定
 server/            Node 侧（与云函数共用的路由层）
-  prompt.js        ★ 剧情引擎 v2：世界观/固定班底/爽点闭环/schema
+  prompt.js        ★ 剧情引擎 v3：三段式（剧情导演→网文作家→责任编辑）prompt 与 schema
   router.js        纯路由层（静态+API，双端共用）
 functions-src/     CloudBase 云函数入口源码
-worker/            Cloudflare Worker 实现（含 SSE 转发状态机）
+worker/            Cloudflare Worker 实现（share.js 含 DeepSeek 三段式管线）
 scripts/           构建/素材处理脚本
 tests/             单测 + UI 驱动 + 录屏脚本
 docs/              策划案/计划书/截图/授权记录
 ```
 
-**改剧情手感**：`server/prompt.js` 的 `SYSTEM_BIBLE`（世界观/角色/爽点公式）和 `BEATS`（十幕节拍表）是核心旋钮。
+**改剧情手感**：`server/prompt.js` 的 `DIRECTOR_SYSTEM` / `NOVELIST_SYSTEM` / `EDITOR_SYSTEM`（三段式提示词）和 `BEATS`（参考弧线）是核心旋钮。
+
+## 剧情生成架构（v3）
+
+模型：DeepSeek `deepseek-flash`（即 DeepSeek-V4.1-Flash，OpenAI 兼容接口）。每章分三段生成：
+
+1. **剧情导演**：按主角档案/真实学习记录/历史剧情/玩家选择输出本章规划 JSON（不上屏）
+2. **网文作家**：按规划流式输出第一人称正文（1000~1300 字，默认 3~6 句成段，对白/转折才独立短段）+ 2~3 个选项，SSE 边生成边上屏
+3. **责任编辑**：按 100 分制审稿（≥85 且各维 ≥70% 通过）；不过关带具体意见返工一次，返工前客户端清屏重写
+
+自定义行动选项由客户端提供（阅读器内输入框），作家侧无需生成；玩家的自定义选择会进入下一章的导演输入。
 
 ## ⚠️ 安全红线
 
-- **绝不提交 `.env` / `cloudbaserc.json` / `functions/`**（已在 .gitignore，含 Access Secret）
-- Access Secret 到 [developer.zhihu.com/profile](https://developer.zhihu.com/profile) 生成/重置
-- 直答 API 额度 100 次/天，调试尽量走 `ZHIHU_MOCK=1`
+- **绝不提交 `.env` / `cloudbaserc.json` / `functions/`**（已在 .gitignore，含密钥）
+- `DEEPSEEK_API_KEY`：剧情生成专用（DeepSeek 开放平台申请），部署时配到云函数/Worker 环境变量
+- `ZHIHU_ACCESS_SECRET`：仅热榜支线使用，到 [developer.zhihu.com/profile](https://developer.zhihu.com/profile) 生成/重置
+- 热榜 API 额度 100 次/天（已有 1 小时缓存）；剧情调试不想耗 DeepSeek 额度时走 `ZHIHU_MOCK=1`
 
 ## 素材与授权
 

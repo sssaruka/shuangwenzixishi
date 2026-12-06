@@ -1,4 +1,4 @@
-// 存档模型 + localStorage 读写（策划案 §2.5）
+// 存档模型 + localStorage 读写（策划案 §2.5 + 游戏性优化方案）
 const KEY = 'zixishi.save.v1';
 
 export const BACKGROUNDS = [
@@ -7,7 +7,9 @@ export const BACKGROUNDS = [
   { id: 'pianke',  name: '偏科天才', desc: '一科封神，其余随缘',     bonus: { '智力': 1 } },
 ];
 
-export function newGame({ name, gender, backgroundId }) {
+export const FOCUS_TIERS = [25, 45, 90];
+
+export function newGame({ name, gender, backgroundId } = {}) {
   const bg = BACKGROUNDS.find(b => b.id === backgroundId) || BACKGROUNDS[0];
   return {
     name: name || '匿名玩家',
@@ -20,11 +22,27 @@ export function newGame({ name, gender, backgroundId }) {
     combo: 0,
     pomos: 0,
     beat: 1,          // 1..10
-    history: [],      // [{beat, text, choice}]
-    endings: {},      // {endingId: true}
+    history: [],      // [{beat, recap, choice, impact}]
+    endings: {},      // {endingId: true}（跨周目）
     xp: 0,            // 阅历点（局外元进度）
-    upvotes: 0,       // 本局累计赞同（隐藏结局判定用）
-    phase: 'create',  // create|focus|break|ending
+    runs: 0,          // 重开世数（跨周目）
+    upvotes: 0,       // 本局累计赞同（纯演出数字）
+    phase: 'create',  // create|talent|focus|break|ending
+
+    // ---- 游戏性优化 P0 ----
+    talent: null,            // 本世天赋（三选一）
+    inventory: { reroll: 0 }, // 商店道具（命运重骰）
+    flags: [],               // 未回收伏笔 [{text, sinceBeat}]，下一章回灌给导演
+    userForeshadow: null,    // 伏笔笔：玩家指定下章伏笔（一次性）
+    extraOption: false,      // 双选项道具：下章多 1 个选项
+    customActions: 0,        // 自定义行动次数（隐藏结局条件）
+    choiceKinds: [],         // 选项路线多样度（隐藏结局条件）
+    qualityBest: 0,          // 单章最高编辑评分
+    highlights: 0,           // 90+ 分名场面章数
+    prefFocusMin: 25,        // 番茄时长档偏好 25/45/90
+    talentCollection: {},    // 天赋图鉴 {id: true}（跨周目）
+    rerolls: 0,              // 天赋重抽券（跨周目，解锁新结局 +1）
+    authorMode: false,       // 全结局标记（跨周目）
   };
 }
 

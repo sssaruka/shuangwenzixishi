@@ -1,17 +1,30 @@
 // Cloudflare Worker 入口：静态资源（Assets）+ /api/story(SSE) + /api/hotlist
-// 密钥存 Worker Secret（wrangler secret put ZHIHU_ACCESS_SECRET），绝不进代码库
-import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from '../server/prompt.js';
-import { hitsSensitive } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, authHeaders, ZHIHU_BASE } from './share.js';
+// 剧情生成走 DeepSeek（Secret：wrangler secret put DEEPSEEK_API_KEY）；热榜走知乎 Secret
+import { sceneFromChunk, MOCK_SCENE_TEXT } from '../server/prompt.js';
+import { SENSITIVE_WORDS } from '../public/js/data.js';
+import { runStoryPipeline, deepseekConfig, makeRateLimiter, authHeaders, ZHIHU_BASE } from './share.js';
 
 const enc = new TextEncoder();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// /api/story 限流（Issue #3）：isolate 级按 IP 滑动窗口，防脚本刷爆直答额度
+const allowStory = makeRateLimiter({ windowMs: 60_000, max: 10 });
+
+const jsonResp = (obj, status = 200) => new Response(JSON.stringify(obj), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8' },
+});
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/story' && request.method === 'POST') return story(request, env);
+    if (url.pathname === '/api/story' && request.method === 'POST') {
+      if (env.ZHIHU_MOCK !== '1' && !allowStory(request.headers.get('cf-connecting-ip') || '_')) {
+        return jsonResp({ error: 'RATE_LIMIT' }, 429);
+      }
+      return story(request, env);
+    }
     if (url.pathname === '/api/hotlist') return hotlist(env);
+    if (url.pathname === '/api/dev') return jsonResp({ allowed: env.ALLOW_DEV_UI === '1' });
     return env.ASSETS.fetch(request);
   },
 };
@@ -24,32 +37,19 @@ async function story(request, env) {
       try {
         if (env.ZHIHU_MOCK === '1') {
           await mockStory(push);
-        } else if (env.LLM_API_KEY) {
-          // OpenAI 兼容主引擎（DeepSeek）
-          const upstream = await fetch(`${(env.LLM_BASE_URL || 'https://api.deepseek.com').replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${env.LLM_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model: env.LLM_MODEL || 'deepseek-chat',
-              messages: buildMessages(ctx),
-              stream: true,
-              response_format: { type: 'json_object' },
-            }),
-          }).catch(() => null);
-          await pipeUpstream(upstream, push);
-        } else if (env.ZHIHU_ACCESS_SECRET) {
-          const upstream = await fetch(`${ZHIHU_BASE}/v1/chat/completions`, {
-            method: 'POST',
-            headers: authHeaders(env.ZHIHU_ACCESS_SECRET, { 'Content-Type': 'application/json' }),
-            body: JSON.stringify({
-              model: env.ZHIHU_MODEL || 'zhida-agent',
-              messages: buildMessages(ctx),
-              stream: true,
-            }),
-          }).catch(() => null);
-          await pipeUpstream(upstream, push);
-        } else {
+        } else if (!env.DEEPSEEK_API_KEY) {
           push({ error: 'NO_SECRET' });
+        } else {
+          // DeepSeek 三段式管线（导演→作家流式→编辑，不过关返工一次）
+          const scene = await runStoryPipeline({
+            ctx,
+            config: deepseekConfig(env),
+            emitText: t => push({ t }),
+            words: SENSITIVE_WORDS,
+            onStage: s => push({ stage: s }),
+            onReset: () => push({ reset: 1 }),
+          });
+          push({ scene });
         }
       } catch {
         try { push({ error: 'STREAM' }); } catch { /* controller 已关 */ }
@@ -61,31 +61,6 @@ async function story(request, env) {
   return new Response(stream, {
     headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' },
   });
-}
-
-// 上游 SSE → 应用层帧（文本增量 + 终幕/错误）
-async function pipeUpstream(upstream, push) {
-  if (!upstream || !upstream.ok || !upstream.body) {
-    push({ error: 'UPSTREAM' });
-    return;
-  }
-  const acc = makeUpstreamAccumulator();
-  const fwd = makeTextForwarder(t => push({ t }));
-  const reader = upstream.body.getReader();
-  const dec = new TextDecoder();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const delta = acc.push(dec.decode(value, { stream: true }));
-    if (delta) fwd(delta);
-  }
-  try {
-    const scene = sceneFromChunk(acc.full || '');
-    if (hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
-    else push({ scene });
-  } catch {
-    push({ error: 'PARSE' });
-  }
 }
 
 async function mockStory(push) {
