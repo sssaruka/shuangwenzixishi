@@ -3,7 +3,7 @@ import { load, save, newGame } from './state.js';
 import { canAfford, applyCost } from './economy.js';
 import { fetchScene } from './story.js';
 import { renderCreate, renderFocus, renderBreak, renderEnding, renderGallery, toast } from './screens.js';
-import { judgeEnding, ENDINGS, parseUpvotes } from './data.js';
+import { judgeEnding, ENDINGS, parseUpvotes, hitsSensitive } from './data.js';
 import { makeCard, downloadCard } from './share.js';
 
 const DEV = new URLSearchParams(location.search).has('dev');
@@ -13,7 +13,6 @@ const PHASES = ['create', 'focus', 'break', 'ending', 'gallery'];
 
 let game = load();
 let cleanup = null;
-let currentHotlist = null; // Task 8：热榜支线触发时注入
 
 function route() {
   if (cleanup) { cleanup(); cleanup = null; }
@@ -29,7 +28,7 @@ function route() {
     cleanup = renderFocus(root, { game, focusMin: FOCUS_MIN, onSettle: handleSettle });
   } else if (phase === 'break') {
     cleanup = renderBreak(root, {
-      game, breakMin: BREAK_MIN, hotlist: currentHotlist,
+      game, breakMin: BREAK_MIN, hotlist: game.hotlist || null,
       loadScene: cb => fetchScene(storyCtx(), cb),
       onChoice: handleChoice, onSkipRest: handleSkipRest,
     });
@@ -53,7 +52,7 @@ function storyCtx() {
     profile: { name: game.name, background: game.background, attrs: game.attrs },
     beat: game.beat,
     history: game.history,
-    hotlist: currentHotlist || undefined,
+    hotlist: game.hotlist || undefined,
   };
 }
 
@@ -74,8 +73,23 @@ function handleSettle({ result, reason }) {
   game.resources.crystal += result.crystal;
   game.combo = result.comboNext;
   if (reason === 'complete') game.pomos++;
-  game.phase = reason === 'complete' ? 'break' : 'focus';
-  save(game); route();
+  if (reason === 'complete') {
+    const go = () => { game.phase = 'break'; save(game); route(); };
+    Promise.race([prepareHotlist(), new Promise(r => setTimeout(r, 3000))]).then(go);
+  } else { game.phase = 'focus'; save(game); route(); }
+}
+
+// 热榜支线（策划案 §3.2）：每幕 20% 概率触发，第 4 幕保底；持久化进存档防刷新丢失；失败静默降级
+async function prepareHotlist() {
+  game.hotlist = null;
+  const force = game.beat === 4;
+  if (!force && Math.random() >= 0.2) return;
+  try {
+    const r = await fetch('/api/hotlist');
+    const j = await r.json();
+    const items = (j.items || []).filter(i => i.title && !hitsSensitive(i.title));
+    if (items.length) game.hotlist = items[Math.floor(Math.random() * items.length)];
+  } catch { /* 接口失败 → 普通幕 */ }
 }
 
 function handleSkipRest() {
@@ -99,6 +113,7 @@ function handleChoice(opt, scene) {
   game.history.push({ beat: game.beat, choice: opt.label });
   game.upvotes += parseUpvotes(scene.upvote_arc);
   game.beat++;
+  game.hotlist = null; // 本幕支线消费完毕
 
   if ((game.attrs['心态'] || 0) <= 0) {
     game.pendingEndingId = 'emo'; game.phase = 'ending';
