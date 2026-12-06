@@ -25,7 +25,7 @@ function route() {
   if (phase === 'create') {
     renderCreate(root, handleStart, openGallery);
   } else if (phase === 'focus') {
-    cleanup = renderFocus(root, { game, focusMin: FOCUS_MIN, onSettle: handleSettle });
+    cleanup = renderFocus(root, { game, focusMin: FOCUS_MIN, onSettle: handleSettle, dev: DEV });
   } else if (phase === 'break') {
     cleanup = renderBreak(root, {
       game, breakMin: BREAK_MIN, hotlist: game.hotlist || null,

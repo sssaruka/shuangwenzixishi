@@ -106,7 +106,7 @@ export function renderCreate(root, onStart, onGallery) {
 }
 
 // ---------- 专注屏 ----------
-export function renderFocus(root, { game, focusMin, onSettle }) {
+export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
   const hour = new Date().getHours();
   const slot = hour < 11 ? 'morning' : hour < 18 ? 'noon' : 'night';
   const R = 86, C = 2 * Math.PI * R;
@@ -114,16 +114,21 @@ export function renderFocus(root, { game, focusMin, onSettle }) {
   root.append(el(`
     <div class="focus-scene ${slot}">
       <img class="desk-img" src="assets/img/desk-${slot}.svg" alt="">
-      <div class="desk-emoji">🧑‍🎓✏️📚</div>
-      <img class="kanshan" src="assets/kanshan/kanshan-1.jpg" alt="刘看山">
-      <div class="ring-wrap">
-        <svg viewBox="0 0 200 200"><circle class="ring-bg" cx="100" cy="100" r="${R}"/>
-          <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
-        <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
+      <div class="focus-main">
+        <div class="char-frame"><img class="char-study" src="assets/img/char-study.jpg" alt="正在自习的主角"></div>
+        <div class="ring-wrap">
+          <svg viewBox="0 0 200 200"><circle class="ring-bg" cx="100" cy="100" r="${R}"/>
+            <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
+          <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
+        </div>
       </div>
+      <img class="kanshan" src="assets/kanshan/kanshan-1.jpg" alt="刘看山">
       <div class="live-res">💡 +<b id="t-live">0</b> 灵感</div>
       <div class="focus-tip muted">刘看山陪学中——切屏两次，本番茄作废哦</div>
-      <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
+      <div class="row" style="justify-content:center;gap:10px">
+        <button class="btn-ghost btn-small" id="t-giveup">放弃本番茄</button>
+        ${dev ? '<button class="btn-ghost btn-small" id="t-skip">⚡ 跳过番茄（测试）</button>' : ''}
+      </div>
     </div>`));
 
   const ring = root.querySelector('.ring-fg');
@@ -173,15 +178,19 @@ export function renderFocus(root, { game, focusMin, onSettle }) {
     if (confirm('确定放弃这个番茄吗？将按已专注分钟折算灵感（不惩罚）。')) pomo.abort();
   });
 
+  // 测试跳过：按满时长完美结算，立刻进爽文
+  const skipBtn = root.querySelector('#t-skip');
+  if (skipBtn) skipBtn.addEventListener('click', () => finish('complete', focusMin));
+
   // abort 不走 onEvent（避免与 voided 判定纠缠），用轮询兜底触发结算
-  function finish(reason) {
+  function finish(reason, forcedMinutes) {
     if (settled) return;
     settled = true;
-    clearInterval(t1); clearInterval(t2);
+    clearInterval(t1); clearInterval(t2); clearInterval(t3);
     document.removeEventListener('visibilitychange', onVis);
     const s = pomo.state();
     const result = settleFocus({
-      minutes: s.elapsedMin, violations: s.violations, combo: game.combo,
+      minutes: forcedMinutes ?? s.elapsedMin, violations: s.violations, combo: game.combo,
       completed: reason === 'complete', lengthMin: focusMin,
     });
     showSettle(root, reason, result, () => onSettle({ result, reason }));
@@ -223,7 +232,7 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
         <div class="upvote">▲ <b id="b-up">3</b> 赞同</div></div>
       <div class="a-body" id="b-text"></div>
       <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
-      <div class="loader" id="b-loader">刘看山正在奋笔疾书<i>…</i></div>
+      <div class="loader" id="b-loader"><img class="kanshan-run" src="assets/img/kanshan-run.jpg" alt="">刘看山正在奋笔疾书<i>…</i></div>
       <div class="pill" id="b-kanshan" hidden></div>
       <div class="opts" id="b-opts"></div>
     </div>

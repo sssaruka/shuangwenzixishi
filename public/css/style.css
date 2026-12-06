@@ -97,18 +97,23 @@ input[type="text"]:focus { border-color: var(--blue); }
 
 /* ============ 专注屏 ============ */
 .focus-scene {
-  position: relative; border-radius: 12px; overflow: hidden; min-height: 68vh;
+  position: relative; border-radius: 12px; overflow: hidden; min-height: 62vh;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.4);
+  color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.4); padding: 14px 0 18px;
 }
 .focus-scene.morning { background: linear-gradient(180deg, #FFD9A0 0%, #F5A623 100%); }
 .focus-scene.noon { background: linear-gradient(180deg, #A8D8FF 0%, #3D8BFD 100%); }
 .focus-scene.night { background: linear-gradient(180deg, #1C2B4A 0%, #0B1526 100%); }
 .desk-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
 .focus-scene > * { position: relative; z-index: 1; }
-.desk-emoji { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-size: 34px; }
+.focus-main { display: flex; align-items: center; justify-content: center; gap: 16px; }
+.char-frame {
+  background: #fff; border-radius: 14px; padding: 6px 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.22);
+}
+.char-study { display: block; width: 132px; max-width: 38vw; height: auto; border-radius: 8px; }
 .kanshan {
-  position: absolute; right: 14px; bottom: 14px; width: 88px; height: 88px;
+  position: absolute; right: 14px; top: 56px; width: 72px; height: 72px;
   object-fit: cover; border-radius: 50%; border: 3px solid #fff;
   box-shadow: 0 4px 14px rgba(0,0,0,.25); z-index: 2;
 }
@@ -116,16 +121,16 @@ input[type="text"]:focus { border-color: var(--blue); }
 .kanshan.shake { animation: shake .5s ease; }
 @keyframes hop { 0%,100%{transform:translateY(0)} 40%{transform:translateY(-14px)} }
 @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-7px)} 75%{transform:translateX(7px)} }
-.ring-wrap { position: relative; width: 220px; height: 220px; margin: 26px 0; }
+.ring-wrap { position: relative; width: 168px; height: 168px; margin: 10px 0 6px; }
 .ring-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring-bg { fill: none; stroke: rgba(255,255,255,.25); stroke-width: 10; }
 .ring-fg { fill: none; stroke: #fff; stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .3s linear; }
 .ring-text { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.ring-text b { font-size: 44px; font-variant-numeric: tabular-nums; }
+.ring-text b { font-size: 34px; font-variant-numeric: tabular-nums; }
 .ring-text span { font-size: 13px; opacity: .85; }
 .live-res { font-size: 16px; }
 .live-res b { font-variant-numeric: tabular-nums; }
-.focus-tip { margin: 10px 0 14px; color: rgba(255,255,255,.85) !important; text-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.focus-tip { margin: 6px 0 10px; color: rgba(255,255,255,.85) !important; text-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .focus-scene .btn-ghost { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.5); }
 
 /* ============ 结算弹窗 ============ */
@@ -147,8 +152,15 @@ input[type="text"]:focus { border-color: var(--blue); }
 .upvote { margin-left: auto; color: var(--blue); font-size: 13px; white-space: nowrap; }
 .upvote b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .a-body { font-size: 16px; line-height: 1.85; min-height: 60px; white-space: pre-wrap; word-break: break-word; }
-.loader { color: var(--sub); font-size: 14px; padding: 8px 0; }
+.loader { color: var(--sub); font-size: 14px; padding: 8px 0; display: flex; align-items: center; gap: 8px; }
 .loader i { animation: blink 1.2s infinite; font-style: normal; }
+.kanshan-run { width: 40px; height: auto; animation: runloop 1.6s ease-in-out infinite; }
+@keyframes runloop {
+  0%, 100% { transform: translateX(-6px) scaleX(1); }
+  25% { transform: translateX(0) scaleX(1); }
+  50% { transform: translateX(6px) scaleX(-1); }
+  75% { transform: translateX(0) scaleX(-1); }
+}
 @keyframes blink { 0%,100%{opacity:.2} 50%{opacity:1} }
 .pill {
   display: inline-block; background: var(--blue-weak); color: var(--blue);

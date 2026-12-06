@@ -34,8 +34,10 @@ await page.waitForSelector('.focus-scene', { timeout: 5000 });
 await shot('02-focus');
 console.log('专注屏倒计时文本:', await page.locator('#t-remain').textContent());
 
-// ---- 3. 等待 1 分钟番茄完成 → 结算弹窗 ----
-await page.waitForSelector('.settle-card', { timeout: 90_000 });
+// ---- 3. 测试跳过按钮 → 立刻结算 ----
+await page.waitForSelector('#t-skip', { timeout: 5000 });
+await page.click('#t-skip');
+await page.waitForSelector('.settle-card', { timeout: 10_000 });
 await shot('03-settle');
 console.log('结算内容:', (await page.locator('.settle-card').innerText()).replace(/\n/g, ' | '));
 await page.click('.settle-card .btn');
