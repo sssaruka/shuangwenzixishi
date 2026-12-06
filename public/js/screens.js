@@ -114,15 +114,12 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
   root.append(el(`
     <div class="focus-scene ${slot}">
       <img class="desk-img" src="assets/img/desk-${slot}.svg" alt="">
-      <div class="focus-main">
-        <div class="char-frame"><img class="char-study" src="assets/img/char-study.jpg" alt="正在自习的主角"></div>
-        <div class="ring-wrap">
-          <svg viewBox="0 0 200 200"><circle class="ring-bg" cx="100" cy="100" r="${R}"/>
-            <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
-          <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
-        </div>
+      <img class="char-hero" src="assets/img/char-study.png" alt="正在自习的主角">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 200 200"><circle class="ring-bg" cx="100" cy="100" r="${R}"/>
+          <circle class="ring-fg" cx="100" cy="100" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
+        <div class="ring-text"><b id="t-remain">${fmt(focusMin * 60)}</b><span>专注中 · 第 ${game.beat}/10 幕</span></div>
       </div>
-      <img class="kanshan" src="assets/kanshan/kanshan-1.jpg" alt="刘看山">
       <div class="live-res">💡 +<b id="t-live">0</b> 灵感</div>
       <div class="focus-tip muted">刘看山陪学中——切屏两次，本番茄作废哦</div>
       <div class="row" style="justify-content:center;gap:10px">
@@ -134,8 +131,6 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
   const ring = root.querySelector('.ring-fg');
   const remainEl = root.querySelector('#t-remain');
   const liveEl = root.querySelector('#t-live');
-  const kanshanEl = root.querySelector('.kanshan');
-  let ksIdx = 1;
   let settled = false;
 
   const pomo = createPomodoro({
@@ -144,8 +139,6 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
     onEvent(e) {
       if (e.type === 'warn') {
         toast('刘看山举牌：专注哦！再切屏番茄就作废啦');
-        kanshanEl.classList.add('shake');
-        setTimeout(() => kanshanEl.classList.remove('shake'), 1200);
       } else if (e.type === 'voided') {
         finish('voided');
       } else if (e.type === 'complete') {
@@ -164,13 +157,6 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
     liveEl.textContent = s.elapsedMin;
   }, 250);
 
-  const t2 = setInterval(() => { // 刘看山换姿势
-    ksIdx = ksIdx % 3 + 1;
-    kanshanEl.src = `assets/kanshan/kanshan-${ksIdx}.jpg`;
-    kanshanEl.classList.add('hop');
-    setTimeout(() => kanshanEl.classList.remove('hop'), 700);
-  }, focusMin >= 25 ? 5 * 60_000 : 20_000);
-
   const onVis = () => document.hidden ? pomo.blur() : pomo.focusBack();
   document.addEventListener('visibilitychange', onVis);
 
@@ -186,7 +172,7 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
   function finish(reason, forcedMinutes) {
     if (settled) return;
     settled = true;
-    clearInterval(t1); clearInterval(t2); clearInterval(t3);
+    clearInterval(t1); clearInterval(t3);
     document.removeEventListener('visibilitychange', onVis);
     const s = pomo.state();
     const result = settleFocus({
@@ -201,7 +187,7 @@ export function renderFocus(root, { game, focusMin, onSettle, dev = false }) {
     if (pomo.state().phase === 'done' && !settled) finish('aborted');
   }, 300);
 
-  return () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); document.removeEventListener('visibilitychange', onVis); };
+  return () => { clearInterval(t1); clearInterval(t3); document.removeEventListener('visibilitychange', onVis); };
 }
 
 function showSettle(root, reason, result, onNext) {

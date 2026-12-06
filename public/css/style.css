@@ -97,7 +97,7 @@ input[type="text"]:focus { border-color: var(--blue); }
 
 /* ============ 专注屏 ============ */
 .focus-scene {
-  position: relative; border-radius: 12px; overflow: hidden; min-height: 62vh;
+  position: relative; border-radius: 12px; overflow: hidden; min-height: 76vh;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.4); padding: 14px 0 18px;
 }
@@ -106,22 +106,14 @@ input[type="text"]:focus { border-color: var(--blue); }
 .focus-scene.night { background: linear-gradient(180deg, #1C2B4A 0%, #0B1526 100%); }
 .desk-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
 .focus-scene > * { position: relative; z-index: 1; }
-.focus-main { display: flex; align-items: center; justify-content: center; gap: 16px; }
-.char-frame {
-  background: #fff; border-radius: 14px; padding: 6px 8px;
-  box-shadow: 0 4px 16px rgba(0,0,0,.22);
+/* 背景图必须保持绝对定位铺底（更高优先级覆盖上面的通配规则） */
+.focus-scene .desk-img { position: absolute; inset: 0; z-index: 0; }
+/* 居中主角立绘（透明底） */
+.char-hero {
+  width: min(58vw, 280px); height: auto; display: block;
+  filter: drop-shadow(0 6px 14px rgba(0,0,0,.28));
 }
-.char-study { display: block; width: 132px; max-width: 38vw; height: auto; border-radius: 8px; }
-.kanshan {
-  position: absolute; right: 14px; top: 56px; width: 72px; height: 72px;
-  object-fit: cover; border-radius: 50%; border: 3px solid #fff;
-  box-shadow: 0 4px 14px rgba(0,0,0,.25); z-index: 2;
-}
-.kanshan.hop { animation: hop .7s ease; }
-.kanshan.shake { animation: shake .5s ease; }
-@keyframes hop { 0%,100%{transform:translateY(0)} 40%{transform:translateY(-14px)} }
-@keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-7px)} 75%{transform:translateX(7px)} }
-.ring-wrap { position: relative; width: 168px; height: 168px; margin: 10px 0 6px; }
+.ring-wrap { position: relative; width: 168px; height: 168px; margin: 6px 0 4px; }
 .ring-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring-bg { fill: none; stroke: rgba(255,255,255,.25); stroke-width: 10; }
 .ring-fg { fill: none; stroke: #fff; stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .3s linear; }
