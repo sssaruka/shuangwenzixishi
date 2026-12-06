@@ -73,4 +73,48 @@ export function authHeaders(secret, extra = {}) {
   };
 }
 
+// 敏感词闸门（内容安全前置，Issue #2）：流式转发前滑窗检测。
+// 每次只放出结尾留 maxLen-1 字符的安全前缀；检测针对完整缓冲（含"起点在已放出
+// 区域、终点在暂留区"的跨边界词）——只查安全前缀会漏掉这类词的首字。
+// 命中即停：词本身与后续内容不再上屏，由上层抛 SENSITIVE → 客户端走兜底幕。
+export function makeSensitiveGate(emit, words = []) {
+  const maxLen = words.reduce((m, w) => Math.max(m, String(w).length), 1);
+  let buf = '';
+  let hit = false;
+  const hits = s => words.some(w => s.includes(w));
+  return {
+    push(t) {
+      if (hit) return;
+      buf += t;
+      if (hits(buf)) { hit = true; return; }
+      const safe = buf.slice(0, Math.max(0, buf.length - maxLen + 1));
+      if (safe) { emit(safe); buf = buf.slice(safe.length); }
+    },
+    flush() {
+      if (hit || !buf) return;
+      if (hits(buf)) { hit = true; return; }
+      emit(buf);
+      buf = '';
+    },
+    get hit() { return hit; },
+  };
+}
+
+// 滑动窗口限流器（Issue #3）：进程/isolate 级，够挡脚本刷额度；时钟可注入便于测试
+export function makeRateLimiter({ windowMs = 60_000, max = 10, now = Date.now } = {}) {
+  const hits = new Map(); // key -> 时间戳数组
+  return key => {
+    const t = now();
+    const arr = (hits.get(key) || []).filter(x => t - x < windowMs);
+    arr.push(t);
+    hits.set(key, arr);
+    if (hits.size > 1000) { // 防内存膨胀：顺手清过期键
+      for (const [k, v] of hits) {
+        if (!v.some(x => t - x < windowMs)) hits.delete(k);
+      }
+    }
+    return arr.length <= max;
+  };
+}
+
 export const ZHIHU_BASE = 'https://developer.zhihu.com';

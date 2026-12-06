@@ -1,16 +1,28 @@
 // Cloudflare Worker 入口：静态资源（Assets）+ /api/story(SSE) + /api/hotlist
 // 密钥存 Worker Secret（wrangler secret put ZHIHU_ACCESS_SECRET），绝不进代码库
 import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from '../server/prompt.js';
-import { hitsSensitive } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, authHeaders, ZHIHU_BASE } from './share.js';
+import { hitsSensitive, SENSITIVE_WORDS } from '../public/js/data.js';
+import { makeUpstreamAccumulator, makeTextForwarder, makeSensitiveGate, makeRateLimiter, authHeaders, ZHIHU_BASE } from './share.js';
 
 const enc = new TextEncoder();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// /api/story 限流（Issue #3）：isolate 级按 IP 滑动窗口，防脚本刷爆直答额度
+const allowStory = makeRateLimiter({ windowMs: 60_000, max: 10 });
+
+const jsonResp = (obj, status = 200) => new Response(JSON.stringify(obj), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8' },
+});
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/story' && request.method === 'POST') return story(request, env);
+    if (url.pathname === '/api/story' && request.method === 'POST') {
+      if (env.ZHIHU_MOCK !== '1' && !allowStory(request.headers.get('cf-connecting-ip') || '_')) {
+        return jsonResp({ error: 'RATE_LIMIT' }, 429);
+      }
+      return story(request, env);
+    }
     if (url.pathname === '/api/hotlist') return hotlist(env);
     return env.ASSETS.fetch(request);
   },
@@ -36,25 +48,43 @@ async function story(request, env) {
               stream: true,
             }),
           }).catch(() => null);
-          if (!upstream || !upstream.ok || !upstream.body) {
+          if (!upstream || !upstream.body) {
+            push({ error: 'UPSTREAM' });
+          } else if (upstream.status === 429) {
+            push({ error: 'QUOTA' }); // 直答额度耗尽
+          } else if (!upstream.ok) {
             push({ error: 'UPSTREAM' });
           } else {
+            // 敏感词前置闸门：命中即断流，词本身不再上屏（终检兜底保留）
+            const gate = makeSensitiveGate(t => push({ t }), SENSITIVE_WORDS);
             const acc = makeUpstreamAccumulator();
-            const fwd = makeTextForwarder(t => push({ t }));
+            const fwd = makeTextForwarder(t => gate.push(t));
             const reader = upstream.body.getReader();
             const dec = new TextDecoder();
+            let aborted = false;
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
               const delta = acc.push(dec.decode(value, { stream: true }));
-              if (delta) fwd(delta);
+              if (delta) {
+                fwd(delta);
+                if (gate.hit) {
+                  try { await reader.cancel(); } catch { /* 上游已结束 */ }
+                  push({ error: 'SENSITIVE' });
+                  aborted = true;
+                  break;
+                }
+              }
             }
-            try {
-              const scene = sceneFromChunk(acc.full || '');
-              if (hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
-              else push({ scene });
-            } catch {
-              push({ error: 'PARSE' });
+            if (!aborted) {
+              gate.flush();
+              try {
+                const scene = sceneFromChunk(acc.full || '');
+                if (gate.hit || hitsSensitive(scene.text)) push({ error: 'SENSITIVE' });
+                else push({ scene });
+              } catch {
+                push({ error: 'PARSE' });
+              }
             }
           }
         }

@@ -34,7 +34,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     const bodyString = req.method === 'POST' ? await readBody(req) : '';
-    const r = await route({ method: req.method, pathname: url.pathname, bodyString });
+    const r = await route({ method: req.method, pathname: url.pathname, bodyString, client: req.socket?.remoteAddress });
     if (r.sse) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
       const push = obj => res.write(`data: ${JSON.stringify(obj)}\n\n`);

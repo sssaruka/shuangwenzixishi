@@ -22,6 +22,11 @@ export function els(html) {
   return t.content;
 }
 
+// HTML 转义：模型输出/热榜标题/玩家名等动态文本进 innerHTML 前必须过这个（防 XSS）
+export const esc = s => String(s).replace(/[&<>"']/g, c => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
 let toastTimer = null;
 export function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
@@ -217,11 +222,11 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
     <div class="card q-card">
       ${hotlist ? '<span class="badge-hot">🔥 真实热榜联动</span>' : ''}
       <h2>${title}</h2>
-      ${hotlist ? `<div class="muted">联动话题：${hotlist.title}</div>` : ''}
+      ${hotlist ? `<div class="muted">联动话题：${esc(hotlist.title)}</div>` : ''}
     </div>
     <div class="card a-card">
       <div class="a-head"><span class="a-avatar">${avatar(game.gender)}</span>
-        <div><b>${game.name}</b><div class="muted">知乎用户 · 重生第 ${game.beat} 幕</div></div>
+        <div><b>${esc(game.name)}</b><div class="muted">知乎用户 · 重生第 ${game.beat} 幕</div></div>
         <div class="upvote">▲ <b id="b-up">3</b> 赞同</div></div>
       <div class="a-body" id="b-text"></div>
       <div class="muted" id="b-fallback-note" hidden>⚠ 已切换离线剧情模式（AI 服务暂不可用）</div>
@@ -258,8 +263,8 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
     const items = (game.history || []).map(h => `
       <div class="hist-item">
         <div class="hist-beat">第${h.beat}幕</div>
-        <div class="hist-recap">${h.recap || '（梗概缺失）'}</div>
-        <div class="hist-choice">${h.choice ? `你的选择：${h.choice}` : ''}${h.impact ? `<span class="hist-impact"> → ${h.impact}</span>` : ''}</div>
+        <div class="hist-recap">${esc(h.recap || '（梗概缺失）')}</div>
+        <div class="hist-choice">${h.choice ? `你的选择：${esc(h.choice)}` : ''}${h.impact ? `<span class="hist-impact"> → ${esc(h.impact)}</span>` : ''}</div>
       </div>`).join('');
     const mask = el(`<div class="modal-mask"><div class="card hist-card">
       <h2>📖 前情回顾</h2>
@@ -316,11 +321,11 @@ export function renderBreak(root, { game, breakMin, hotlist, loadScene, onChoice
       const ok = canAfford(game, opt.cost);
       const cost = [];
       if (opt.cost.inspiration) cost.push(`${icon('sparkles')}${opt.cost.inspiration}`);
-      const gains = Object.entries(opt.attr_delta || {}).map(([k, v]) => `${k}${v > 0 ? '+' : ''}${v}`).join(' ');
+      const gains = Object.entries(opt.attr_delta || {}).map(([k, v]) => `${esc(k)}${v > 0 ? '+' : ''}${esc(v)}`).join(' ');
       const c = el(`<button class="opt-card" ${ok ? '' : 'disabled'}>
-        <div class="opt-label">${i + 1}. ${opt.label}</div>
+        <div class="opt-label">${i + 1}. ${esc(opt.label)}</div>
         <div class="muted">${cost.join(' ') || '免费'}${gains ? ' · ' + gains : ''}</div>
-        ${opt.impact ? `<div class="opt-impact">▸ ${opt.impact}</div>` : ''}
+        ${opt.impact ? `<div class="opt-impact">▸ ${esc(opt.impact)}</div>` : ''}
         ${ok ? '' : `<div class="muted need">灵感不足（还差 ${opt.cost.inspiration - game.resources.inspiration}）——完成一个番茄 +25</div>`}</button>`);
       c.addEventListener('click', () => onChoice(opt, scene));
       optsEl.append(c);

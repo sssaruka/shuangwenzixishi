@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildMessages, sceneFromChunk, MOCK_SCENE_TEXT } from './prompt.js';
-import { hitsSensitive } from '../public/js/data.js';
-import { makeUpstreamAccumulator, makeTextForwarder, authHeaders, ZHIHU_BASE } from '../worker/share.js';
+import { hitsSensitive, SENSITIVE_WORDS } from '../public/js/data.js';
+import { makeUpstreamAccumulator, makeTextForwarder, makeSensitiveGate, makeRateLimiter, authHeaders, ZHIHU_BASE } from '../worker/share.js';
 
 // 本地 Node 从仓库根运行；CloudBase 云函数从函数根运行（public/ 打包在函数根）
 const PUBLIC = path.join(process.cwd(), 'public');
@@ -64,25 +64,40 @@ export async function generateStory(ctx, emit, { secret, mock, model }) {
     headers: authHeaders(secret, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ model: model || 'zhida-agent', messages: buildMessages(ctx), stream: true }),
   }).catch(() => null);
-  if (!upstream || !upstream.ok || !upstream.body) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
+  if (!upstream || !upstream.body) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
+  if (upstream.status === 429) throw Object.assign(new Error('QUOTA'), { code: 'QUOTA' }); // 直答额度耗尽，区别于一般上游故障
+  if (!upstream.ok) throw Object.assign(new Error('UPSTREAM'), { code: 'UPSTREAM' });
 
+  // 敏感词前置闸门：滑窗检测，命中即断流，词本身不再上屏（下方终检兜底保留）
+  const gate = makeSensitiveGate(emit, SENSITIVE_WORDS);
   const acc = makeUpstreamAccumulator();
-  const fwd = makeTextForwarder(emit);
+  const fwd = makeTextForwarder(t => gate.push(t));
   const reader = upstream.body.getReader();
   const dec = new TextDecoder();
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     const delta = acc.push(dec.decode(value, { stream: true }));
-    if (delta) fwd(delta);
+    if (delta) {
+      fwd(delta);
+      if (gate.hit) {
+        try { await reader.cancel(); } catch { /* 上游已结束 */ }
+        throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
+      }
+    }
   }
+  gate.flush();
+  if (gate.hit) throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
   const scene = sceneFromChunk(acc.full || '');
   if (hitsSensitive(scene.text)) throw Object.assign(new Error('SENSITIVE'), { code: 'SENSITIVE' });
   return scene;
 }
 
+// 热榜模块级缓存 1 小时（额度 100 次/天；与 worker/index.js 同策略）。空结果不进缓存，防鉴权失败被缓存住
+let hotCache = { at: 0, items: [] };
 export async function getHotlist(secret) {
   if (!secret) return { items: [] };
+  if (Date.now() - hotCache.at < 3600_000 && hotCache.items.length) return { items: hotCache.items };
   try {
     const r = await fetch(`${ZHIHU_BASE}/api/v1/content/hot_list`, { headers: authHeaders(secret) });
     if (!r.ok) return { items: [] };
@@ -90,13 +105,15 @@ export async function getHotlist(secret) {
     const items = (d?.Data?.Items || d?.Items || []).map(i => ({
       title: i.Title, url: i.Url, summary: i.Summary || '',
     }));
+    if (items.length) hotCache = { at: Date.now(), items };
     return { items };
   } catch {
     return { items: [] };
   }
 }
 
-// 路由入口：req = {method, pathname, bodyString}
+// 路由入口：req = {method, pathname, bodyString, client?}（client 为可选的客户端标识，用于限流分桶）
+let allowStory = null; // 延迟初始化，读 env 中的限流配置
 export async function route(req, env = process.env) {
   // 网关剥前缀别名：/story ↔ /api/story、/hotlist ↔ /api/hotlist
   const pathname = req.pathname.replace(/^\/(story|hotlist)$/, '/api/$1');
@@ -108,6 +125,12 @@ export async function route(req, env = process.env) {
     return json(await getHotlist(env.ZHIHU_ACCESS_SECRET));
   }
   if (req.method === 'POST' && req.pathname === '/api/story') {
+    // 限流（Issue #3）：非 mock 模式按客户端滑动窗口放行，防脚本刷爆直答额度；
+    // 云函数端无稳定客户端标识时退化为全局桶。超限 429 JSON，客户端走既有兜底剧情。
+    if (env.ZHIHU_MOCK !== '1') {
+      allowStory ||= makeRateLimiter({ windowMs: 60_000, max: Number(env.STORY_RATE_PER_MIN) || 10 });
+      if (!allowStory(req.client || '_')) return json({ error: 'RATE_LIMIT' }, 429);
+    }
     let ctx;
     try { ctx = JSON.parse(req.bodyString || '{}'); } catch { return json({ error: 'BAD_BODY' }, 400); }
     return { sse: true, ctx };
